@@ -1164,6 +1164,33 @@ fi
     printf '%s\n' 'retained full-seed proof check failed' >&2
     exit 1
 }
+# DECISION(2027-01-02): Check replay through the retained unit link. Why: a runnable second unit exercises checked imports without merging source scopes. Rejected: concatenating the units (it cannot test the import handoff).
+sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g' \
+    book/src/examples/program-token-replay.sigmal \
+    > "$work/replay-source.sigmal"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror -DSIGMAL_LINKED_PAIR \
+    compiler/tests/program-token-seed-retained-caller.c \
+    "$work/outline.o" "$work/retained.o" \
+    -o "$work/linked-caller"
+"$work/linked-caller" "$work/seed.cbor" "$work/replay-source.sigmal" \
+    < "$work/source.sigmal" > "$work/linked.cbor"
+printf '%s' '.p' | "$cli" check --portable "p=$work/linked.cbor" \
+    --check-steps 500000000 --check-nodes 10000000
+printf '%s' '.p' | "$cli" x86_64-ir tokenReplay program \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --portable "p=$work/linked.cbor" > "$work/linked.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/linked.o" "$work/linked.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    -DTOKEN_REPLAY_SOURCE_BYTES=65536 -DTOKEN_REPLAY_SCRATCH_WORDS=262144 \
+    compiler/tests/program-token-replay-caller.c "$work/linked.o" \
+    -o "$work/linked-replay-caller"
+"$work/linked-replay-caller" book/src/examples/program-token-seed.sigmal \
+    book/src/examples/program-token-replay.sigmal
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-token-replay-compare.c \
+    "$work/linked.o" "$work/source-replay.o" -o "$work/linked-compare"
+"$work/linked-compare"
 if ! grep -q '^nextRecord = ' book/src/examples/program-item-parse.sigmal ||
    ! grep -q '^enumPhaseStep = ' book/src/examples/program-item-parse.sigmal; then
     printf '%s\n' 'parser prefix boundary is missing' >&2

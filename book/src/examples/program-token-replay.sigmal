@@ -15,10 +15,14 @@ Parsed = &{ state : State; frame : Bytes; };
 nil = List.Nil U8;
 cons = List.Cons U8;
 
-read64 = \ (count : Nat) (shift : U64) (value : U64) (input : Bytes)
-    -> Option Decoded = ^ count {
-    Zero => Option.Some Decoded (&{ value = value; rest = input; });
-    S k => ^ input {
+:: DECISION(2027-01-02): Return the accumulator function from the Nat match. Why: the checked recursive call decreases count while changing shift, value, and input. Rejected: three trailing binders outside the match (the seed checker cannot justify the call).
+read64 = \ (count : Nat) -> U64 -> U64 -> Bytes -> Option Decoded =
+    ^ count {
+    Zero => \ (shift : U64) (value : U64) (input : Bytes)
+        -> Option Decoded =
+        Option.Some Decoded (&{ value = value; rest = input; });
+    S k => \ (shift : U64) (value : U64) (input : Bytes)
+        -> Option Decoded = ^ input {
         Nil => Option.None Decoded;
         Cons byte rest => read64 k (wrapAdd64 shift 8)
             (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;

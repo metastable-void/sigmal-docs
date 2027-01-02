@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
@@ -14,6 +15,12 @@ static uint8_t output[65536], expected[65536];
 static const char first[] = "&{ Bool; List; Result; } = .seed.core;";
 static const char second[] = "\n&{ U8; U64; } = .seed.machine;";
 static const char last[] = "U64";
+static const char first_unit[] = "&{ Nat; } = .seed.core;";
+static const char private_item[] = "\nprivate = 7;";
+static const char first_value[] = "\n&{ value = private; }";
+static const char second_item[] = "val = .tokenSeed;";
+static const char projected_item[] = "\nx = val.value;";
+static const char second_value[] = "\nx";
 
 static int feed(uint32_t resume, uint8_t tag, const char *text, size_t cap,
                 size_t *size) {
@@ -94,5 +101,68 @@ int main(void) {
                         &expected_size, root_scratch, ROOT_WORDS) != 0 ||
         size != expected_size || memcmp(output, expected, size) != 0)
         return 12;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 4, "", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 8 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        feed(1, 1, private_item, sizeof output, &size) != 0)
+        return 18;
+    int hidden_status = feed(1, 1, second_item, sizeof output, &size);
+    if (hidden_status != 4 || size != 1 || output[0] != 5) {
+        fprintf(stderr, "premature import: status %d, size %zu, code %u\n",
+                hidden_status, size, size ? output[0] : 0);
+        return 27;
+    }
+    if (feed(1, 0, first_value, sizeof output, &size) != 0)
+        return 28;
+    if (feed(1, 4, "x", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 253)
+        return 19;
+    if (feed(1, 4, "", sizeof output, &size) != 0 || size != 0)
+        return 22;
+    if (feed(1, 0, "private", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 5)
+        return 23;
+    int linked_status = feed(1, 1, second_item, sizeof output, &size);
+    if (linked_status != 0 || size != 0) {
+        fprintf(stderr, "second item: status %d, size %zu, code %u\n",
+                linked_status, size, size ? output[0] : 0);
+        return 24;
+    }
+    if (feed(1, 1, projected_item, sizeof output, &size) != 0 || size != 0)
+        return 26;
+    if (feed(1, 0, second_value, sizeof output, &size) != 0)
+        return 25;
+    uint8_t linked_proof[65536];
+    size_t linked_size = size;
+    memcpy(linked_proof, output, size);
+    if (feed(1, 4, "", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 8)
+        return 20;
+    const char exported[] = "\nexported = &{ value = private; };";
+    const char final_item[] = "\nval = exported;\nx = val.value;\nx";
+    source[0] = 0;
+    source[1] = 4;
+    memcpy(source + 2, "seed", 4);
+    at = 6;
+    memcpy(source + at, first_unit, sizeof first_unit - 1);
+    at += sizeof first_unit - 1;
+    memcpy(source + at, private_item, sizeof private_item - 1);
+    at += sizeof private_item - 1;
+    memcpy(source + at, exported, sizeof exported - 1);
+    at += sizeof exported - 1;
+    memcpy(source + at, final_item, sizeof final_item - 1);
+    at += sizeof final_item - 1;
+    int root_status = rootSourceCheck(source, at, 8192, expected,
+                                      sizeof expected, &expected_size,
+                                      root_scratch, ROOT_WORDS);
+    if (root_status != 0 || linked_size != expected_size ||
+        memcmp(linked_proof, expected, linked_size) != 0) {
+        fprintf(stderr, "oracle: status %d, linked %zu, expected %zu, code %u\n",
+                root_status, linked_size, expected_size,
+                expected_size ? expected[0] : 0);
+        return 21;
+    }
     return 0;
 }

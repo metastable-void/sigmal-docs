@@ -12,6 +12,10 @@ extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
 #define SIGMAL_SOURCE_CAP 262144
 #define SIGMAL_CHECK_WORDS 134217728
 #define SIGMAL_ALLOWANCE_BYTE 64
+#elif defined(SIGMAL_LINKED_PAIR)
+#define SIGMAL_SOURCE_CAP 65536
+#define SIGMAL_CHECK_WORDS 134217728
+#define SIGMAL_ALLOWANCE_BYTE 64
 #else
 #define SIGMAL_SOURCE_CAP 65536
 #define SIGMAL_CHECK_WORDS 67108864
@@ -87,9 +91,14 @@ static int outline_step(uint8_t state[37], uint8_t tag,
                 fwrite(answer, 1, reply_size, stdout) != reply_size)
                 return 4;
 #else
-            if (end != source_size || reply_size != expected_size ||
-                memcmp(answer, expected, reply_size))
+            if (expected_size == 0) {
+                if (end != source_size || reply_size == 0 ||
+                    fwrite(answer, 1, reply_size, stdout) != reply_size)
+                    return 4;
+            } else if (end != source_size || reply_size != expected_size ||
+                       memcmp(answer, expected, reply_size)) {
                 return 4;
+            }
 #endif
         } else if (reply_size) {
             return 5;
@@ -107,15 +116,18 @@ int main(int argc, char **argv) {
     if (read_all(stdin, source, &source_size))
         return 12;
 #else
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 10;
     FILE *proof = fopen(argv[1], "rb");
     if (!proof)
         return 11;
     size_t source_size = 0, expected_size = 0;
-    int failed = read_all(stdin, source, &source_size) ||
-                 read_all(proof, expected, &expected_size);
-    if (fclose(proof) || failed)
+    int failed = read_all(stdin, source, &source_size);
+    if (read_all(proof, expected, &expected_size))
+        failed = 1;
+    if (fclose(proof))
+        failed = 1;
+    if (failed || expected_size == 0)
         return 12;
 #endif
     const uint8_t begin[] = {3, 0, 0, SIGMAL_ALLOWANCE_BYTE, 0};
@@ -140,5 +152,41 @@ int main(int argc, char **argv) {
     if (result || !saw_final)
         return result ? result : 14;
     fprintf(stderr, "retained checked %zu items\n", items);
+#ifndef SIGMAL_PARSER_PREFIX
+    if (argc == 3) {
+        const uint8_t next[] = {4};
+        int link_status = retainedItem(1, next, sizeof next, answer,
+                                       sizeof answer, &reply_size,
+                                       check_scratch, CHECK_WORDS);
+        if (link_status || reply_size ||
+            check_scratch[CHECK_WORDS] != guard) {
+            fprintf(stderr, "unit link: status %d, size %zu, code %u\n",
+                    link_status, reply_size,
+                    link_status == 4 && reply_size ? answer[0] : 0);
+            return 16;
+        }
+        FILE *replay = fopen(argv[2], "rb");
+        if (!replay)
+            return 17;
+        int failed = read_all(replay, source, &source_size);
+        if (fclose(replay) || failed)
+            return 18;
+        memset(state, 0, sizeof state);
+        cursor = 0;
+        items = 0;
+        saw_final = 0;
+        for (size_t at = 0; at < source_size; at += CHUNK) {
+            size_t count = source_size - at < CHUNK ? source_size - at : CHUNK;
+            result = outline_step(state, 1, source + at, count,
+                                  source_size, 0, &saw_final);
+            if (result)
+                return result;
+        }
+        result = outline_step(state, 0, NULL, 0, source_size, 0, &saw_final);
+        if (result || !saw_final)
+            return result ? result : 19;
+        fprintf(stderr, "retained linked %zu items\n", items);
+    }
+#endif
     return 0;
 }

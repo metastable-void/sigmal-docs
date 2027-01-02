@@ -7,7 +7,8 @@
 :: Kind 19 opens a record field through the same checked Get term as a path
 :: projection; its selected value enters the following definition row.
 :: `consumeImports` uses terms in resolver-key order. A caller must keep that
-:: list fixed across a unit and restrict family references to initial slots.
+:: list fixed across a unit and restrict family references to slots checked
+:: before that unit starts.
 :: Rows must follow the resolver's item order when source windows advance.
 :: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
@@ -5441,40 +5442,67 @@ finishValue = \ (s : Check) (value : Term) (written : Option Term)
         };
     };
 };
-finishStack = \ (s : Check) -> Result Bytes Bytes = ^ s.stack {
-    Nil => finishValue s (Term.Atom Atom.UnitValue)
-        (Option.Some Term (Term.Atom Atom.Unit));
+finalStack = \ (s : Check) -> Result Node U8 = ^ s.stack {
+    Nil => Result.Ok Node U8 (&{
+        term = Term.Atom Atom.UnitValue;
+        claim = Option.Some Term (Term.Atom Atom.Unit);
+        literal = Option.None U64; word = Option.None WordAlt;
+        first = 0 : U64; end = 0 : U64;
+    });
     Cons top rest => ^ rest {
-        Cons _ _ => error 8;
+        Cons _ _ => Result.Err Node U8 8;
         Nil => ^ top {
-            Binder _ => error 8;
-            Matching _ => error 8;
-            Value value => finishValue s value.term value.claim;
+            Binder _ => Result.Err Node U8 8;
+            Matching _ => Result.Err Node U8 8;
+            Value value => Result.Ok Node U8 value;
         };
     };
 };
-finishReady = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
-    Cons _ _ => error 8;
+finalReady = \ (s : Check) -> Result Node U8 = ^ s.context {
+    Cons _ _ => Result.Err Node U8 8;
     Nil => ^ s.bounds {
         Cons first _ => ^ activeBound first {
-            True => error 8;
-            False => finishStack s;
+            True => Result.Err Node U8 8;
+            False => finalStack s;
         };
-        Nil => finishStack s;
+        Nil => finalStack s;
     };
 };
-finish = \ (s : Check) -> Result Bytes Bytes = ^ s.localStarts {
-    Cons _ _ => error 8;
+finalNode = \ (s : Check) -> Result Node U8 = ^ s.localStarts {
+    Cons _ _ => Result.Err Node U8 8;
     Nil => ^ s.records {
-    Cons _ _ => error 8;
+    Cons _ _ => Result.Err Node U8 8;
     Nil => ^ s.pending {
-    Cons _ _ => error 8;
+    Cons _ _ => Result.Err Node U8 8;
     Nil => ^ s.recursion {
-        Ready => finishReady s;
-        Using _ => error 8;
-        Sealed => error 8;
+        Ready => finalReady s;
+        Using _ => Result.Err Node U8 8;
+        Sealed => Result.Err Node U8 8;
     };
     };
+    };
+};
+finish = \ (s : Check) -> Result Bytes Bytes = ^ finalNode s {
+    Err code => error code;
+    Ok value => finishValue s value.term value.claim;
+};
+:: DECISION(2027-01-02): Link a finished unit only when the next unit starts. Why: a valid unit may finish with slot 1023 occupied. Rejected: appending at EOF (it would reject that unit).
+linkUnit = \ (s : Check) -> Result Check U8 = ^ finalNode s {
+    Err code => Result.Err Check U8 code;
+    Ok value => ^ defineValue
+        (replace s s.stack (List.Nil Term) (List.Nil Bound) s.work)
+        (&{ kind = 0 : U8; first = 0 : U64; end = 0 : U64;
+            rest = nil; }) value {
+        Err code => Result.Err Check U8 code;
+        Ok linked => Result.Ok Check U8 (&{
+            stack = linked.stack; context = linked.context;
+            bounds = List.Nil Bound; records = linked.records;
+            localStarts = linked.localStarts;
+            defs = linked.defs; importDefs = linked.defs;
+            count = linked.count; fuel = linked.fuel; work = linked.work;
+            families = linked.families; pending = linked.pending;
+            withList = linked.withList; recursion = linked.recursion;
+        });
     };
 };
 makeInitial = \ (allowance : U64) (families : kernel.Families)
@@ -5660,7 +5688,7 @@ resumeList = \ (base : Check) (count : U64) (cursor : U64)
 };
 &{ Check = Check; initial = initial; initialList = initialList;
    consume = consume; consumeImports = consumeImports;
-   finish = finish; resumeList = resumeList;
+   finish = finish; linkUnit = linkUnit; resumeList = resumeList;
    seedImport = seedImport;
    encodeDefinitions = encodeDefinitions;
    encodeFamilies = encodeFamilies; smallNat = smallNat;
