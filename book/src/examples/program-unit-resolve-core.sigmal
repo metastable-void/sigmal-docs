@@ -151,9 +151,10 @@ skip = \ (n : Nat) -> Bytes -> Bytes = ^ n {
         Cons _ rest => skip k rest;
     };
 };
-sameBytes = \ (n : Nat) (a : Bytes) (b : Bytes) -> Bool = ^ n {
-    Zero => Bool.True;
-    S k => ^ a {
+:: DECISION(2027-01-02): Return a two-argument function from sameBytes's Nat match. Why: the seed recognizes a matched recursive parameter only at the last two binder positions; putting the slices in the result makes n visible. Rejected: matching n with three outer binders (the seed reports code 8).
+sameBytes = \ (n : Nat) -> Bytes -> Bytes -> Bool = ^ n {
+    Zero => \ (a : Bytes) (b : Bytes) -> Bool = Bool.True;
+    S k => \ (a : Bytes) (b : Bytes) -> Bool = ^ a {
         Nil => Bool.False;
         Cons x xs => ^ b {
             Nil => Bool.False;

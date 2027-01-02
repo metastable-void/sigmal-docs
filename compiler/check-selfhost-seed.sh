@@ -37,23 +37,23 @@ cc=${CC:-cc}
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
 # DECISION(2027-01-02): Check the resolver's actual definition prefix with the Sigmal frontend. Why: constant scanner and parser stubs would hide resolver behavior.
-for boundary in Bytes sameBytes; do
+for boundary in Bytes validExternal; do
     if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
         printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
         exit 1
     fi
 done
 cat > "$work/resolver-prefix.sigmal" <<'SIGMAL'
-&{ List; Nat; Option; Result; } = .seed.core;
-&{ U8; U64; bitOr64; lowByte; lowWord;
+&{ Bool; List; Nat; Option; Result; } = .seed.core;
+&{ U8; U64; bitOr64; eqWord8; lowByte; lowWord;
    shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
     .seed.machine;
 SIGMAL
-sed -n '/^Bytes =/,/^sameBytes =/{ /^sameBytes =/d; p; }' \
+sed -n '/^Bytes =/,/^validExternal =/{ /^validExternal =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal \
     >> "$work/resolver-prefix.sigmal"
 printf '%s\n' \
-    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; }' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; }' \
     >> "$work/resolver-prefix.sigmal"
 "$work/source-caller" < "$work/resolver-prefix.sigmal" \
     > "$work/resolver-prefix.cbor"
@@ -134,6 +134,24 @@ skipTwo : Same Bytes (checked.skip 2 triple) (cons 7 nil) =
     Same.Refl Bytes (cons 7 nil);
 skipPast : Same Bytes (checked.skip 3 pair) nil =
     Same.Refl Bytes nil;
+sameBytesProof : Same (Nat -> Bytes -> Bytes -> Bool)
+    checked.sameBytes sameBytes =
+    Same.Refl (Nat -> Bytes -> Bytes -> Bool) sameBytes;
+copy = cons 9 (cons 4 (cons 7 nil));
+otherBytes = cons 9 (cons 5 nil);
+samePrefix : Same Bool (checked.sameBytes 2 pair copy) Bool.True =
+    Same.Refl Bool Bool.True;
+changed : Same Bool (checked.sameBytes 2 pair otherBytes) Bool.False =
+    Same.Refl Bool Bool.False;
+short : Same Bool (checked.sameBytes 3 pair copy) Bool.False =
+    Same.Refl Bool Bool.False;
+shortSecond : Same Bool (checked.sameBytes 1 (cons 95 nil) nil)
+    Bool.False = Same.Refl Bool Bool.False;
+tailChanged = cons 9 (cons 4 (cons 8 nil));
+tailsIgnored : Same Bool (checked.sameBytes 2 copy tailChanged) Bool.True =
+    Same.Refl Bool Bool.True;
+zero : Same Bool (checked.sameBytes 0 nil pair) Bool.True =
+    Same.Refl Bool Bool.True;
 encodeStepProof
 SIGMAL
 "$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
