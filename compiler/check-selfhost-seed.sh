@@ -57,6 +57,41 @@ if ! grep -Fq 'status 4, code 2' "$work/prefixed-too-wide.err"; then
     cat "$work/prefixed-too-wide.err" >&2
     exit 1
 fi
+# DECISION(2027-01-02): Check the ordinary word-to-Nat function before using it in the parser proof. Why: a fabricated import or new primitive would bypass the language feature being bootstrapped.
+"$work/source-caller" \
+    < book/src/examples/selfhost-word-nat-root-source.sigmal \
+    > "$work/word-nat.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/word-nat.cbor" > "$work/word-nat-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < book/src/examples/selfhost-word-nat-root-source.sigmal \
+    > "$work/word-nat-rust.cbor"
+cmp "$work/word-nat-replayed.cbor" "$work/word-nat-rust.cbor"
+"$cli" check --portable "p=$work/word-nat.cbor" \
+    < book/src/examples/selfhost-word-nat-conversion.sigmal
+sed 's/full = Nat.S 0xffffffffffffffff;/full = 0xffffffffffffffff;/' \
+    book/src/examples/selfhost-word-nat-root-source.sigmal \
+    > "$work/word-nat-wrong.sigmal"
+if cmp -s book/src/examples/selfhost-word-nat-root-source.sigmal \
+    "$work/word-nat-wrong.sigmal"; then
+    printf '%s\n' 'word-to-Nat mutation missed its target' >&2
+    exit 1
+fi
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/word-nat-wrong.sigmal" \
+    > "$work/word-nat-wrong.cbor"
+if "$cli" check --portable "p=$work/word-nat-wrong.cbor" \
+    < book/src/examples/selfhost-word-nat-conversion.sigmal \
+    > /dev/null 2> "$work/word-nat-wrong.err"; then
+    printf '%s\n' 'incorrect word-to-Nat conversion was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'expression does not have the expected type' \
+    "$work/word-nat-wrong.err"; then
+    cat "$work/word-nat-wrong.err" >&2
+    printf '%s\n' 'incorrect word-to-Nat conversion failed for another reason' >&2
+    exit 1
+fi
 # DECISION(2027-01-01): Check closeBodies with typed dependency stubs. Why: the Sigmal frontend does not yet check the full parser. Rejected: copying closeBodies into a fixture (it could drift).
 for boundary in Step closeBodies badMatchToken; do
     if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then

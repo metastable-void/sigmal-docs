@@ -1,0 +1,11 @@
+:: SPDX-License-Identifier: CC0-1.0
+&{ Nat; } = .std.core;
+&{ U32; } = .machine;
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+proof : Same (U32 -> Nat) checked
+    (.std.low.convert.u32.nat) =
+    Same.Refl (U32 -> Nat) checked;
+proof

@@ -1,0 +1,40 @@
+:: SPDX-License-Identifier: CC0-1.0
+&{ Nat; } = .seed.core;
+&{ U32; U64; eqWord64; ltWord64; shiftLeft64; wrapAdd64;
+   widenWord; } = .seed.machine;
+
+:: This is the standard U32-to-Nat converter expressed with forms the
+:: Sigmal-written source checker accepts. A separate conversion proof checks
+:: it against .std.low.convert.u32.nat.
+pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S i => i; };
+distance = \ (limit : Nat) (n : Nat) -> Nat = ^ n {
+    Zero => limit;
+    S i => pred (distance limit i);
+};
+half = 0x8000000000000000;
+:: The seed parses numerals through U64; this is the next Nat.
+full = Nat.S 0xffffffffffffffff;
+Pair = &{ n : Nat; w : U64; };
+rotate = \ (p : Pair) -> Pair = {
+    gap = distance half p.n;
+    rest = ^ gap { Zero => distance half (distance full p.n); S _ => p.n; };
+    twice = distance full (distance (distance full rest) rest);
+    shifted = shiftLeft64 p.w 1;
+    &{
+        n = ^ ltWord64 p.w 0x8000000000000000 {
+            True => twice; False => Nat.S twice;
+        };
+        w = ^ gap { Zero => wrapAdd64 shifted 1; S _ => shifted; };
+    }
+};
+swap = \ (p : Pair) (k : Nat) -> Pair = ^ k {
+    Zero => p;
+    S i => rotate (swap p i);
+};
+wordNat = \ (x : U32) -> Nat = {
+    w = widenWord x;
+    steps = ^ eqWord64 w 0 { True => 0; False => 64; };
+    r = swap (&{ n = 0; w = w; }) steps;
+    r.n
+};
+wordNat
