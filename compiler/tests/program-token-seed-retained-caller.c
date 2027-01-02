@@ -9,7 +9,7 @@ extern int scanOutline(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
 extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
                         size_t *, uint64_t *, size_t);
 enum { SOURCE_CAP = 65536, CHUNK = 32, OUTLINE_WORDS = 131072,
-       CHECK_WORDS = 134217728 };
+       CHECK_WORDS = 67108864 };
 static uint8_t source[SOURCE_CAP], expected[SOURCE_CAP], answer[SOURCE_CAP],
     frame[SOURCE_CAP + 1];
 static uint64_t outline_scratch[OUTLINE_WORDS],
