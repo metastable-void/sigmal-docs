@@ -13,7 +13,7 @@ extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
 #define SIGMAL_CHECK_WORDS 134217728
 #define SIGMAL_ALLOWANCE_BYTE 64
 #elif defined(SIGMAL_LINKED_PAIR)
-#define SIGMAL_SOURCE_CAP 65536
+#define SIGMAL_SOURCE_CAP 262144
 #define SIGMAL_CHECK_WORDS 134217728
 #define SIGMAL_ALLOWANCE_BYTE 64
 #else
@@ -91,7 +91,10 @@ static int outline_step(uint8_t state[37], uint8_t tag,
                 fwrite(answer, 1, reply_size, stdout) != reply_size)
                 return 4;
 #else
-            if (expected_size == 0) {
+            if (expected_size == SIZE_MAX) {
+                if (end != source_size || reply_size == 0)
+                    return 4;
+            } else if (expected_size == 0) {
                 if (end != source_size || reply_size == 0 ||
                     fwrite(answer, 1, reply_size, stdout) != reply_size)
                     return 4;
@@ -116,7 +119,7 @@ int main(int argc, char **argv) {
     if (read_all(stdin, source, &source_size))
         return 12;
 #else
-    if (argc != 2 && argc != 3)
+    if (argc < 2 || argc > 4)
         return 10;
     FILE *proof = fopen(argv[1], "rb");
     if (!proof)
@@ -153,9 +156,12 @@ int main(int argc, char **argv) {
         return result ? result : 14;
     fprintf(stderr, "retained checked %zu items\n", items);
 #ifndef SIGMAL_PARSER_PREFIX
-    if (argc == 3) {
-        const uint8_t next[] = {4};
-        int link_status = retainedItem(1, next, sizeof next, answer,
+    for (int unit = 2; unit < argc; ++unit) {
+        uint8_t next[10] = {4};
+        const char *key = argc == 4 && unit == 2 ? "wordNat" : "tokenSeed";
+        size_t key_size = strlen(key);
+        memcpy(next + 1, key, key_size);
+        int link_status = retainedItem(1, next, key_size + 1, answer,
                                        sizeof answer, &reply_size,
                                        check_scratch, CHECK_WORDS);
         if (link_status || reply_size ||
@@ -165,28 +171,30 @@ int main(int argc, char **argv) {
                     link_status == 4 && reply_size ? answer[0] : 0);
             return 16;
         }
-        FILE *replay = fopen(argv[2], "rb");
-        if (!replay)
+        FILE *input = fopen(argv[unit], "rb");
+        if (!input)
             return 17;
-        int failed = read_all(replay, source, &source_size);
-        if (fclose(replay) || failed)
+        int failed = read_all(input, source, &source_size);
+        if (fclose(input) || failed)
             return 18;
         memset(state, 0, sizeof state);
         cursor = 0;
         items = 0;
         saw_final = 0;
+        size_t wanted = unit == argc - 1 ? 0 : SIZE_MAX;
         for (size_t at = 0; at < source_size; at += CHUNK) {
             size_t count = source_size - at < CHUNK ? source_size - at : CHUNK;
             result = outline_step(state, 1, source + at, count,
-                                  source_size, 0, &saw_final);
+                                  source_size, wanted, &saw_final);
             if (result)
                 return result;
         }
-        result = outline_step(state, 0, NULL, 0, source_size, 0, &saw_final);
+        result = outline_step(state, 0, NULL, 0, source_size,
+                              wanted, &saw_final);
         if (result || !saw_final)
             return result ? result : 19;
         fprintf(stderr, "retained linked %zu items\n", items);
     }
 #endif
-    return 0;
+    return fflush(stdout) ? 24 : 0;
 }

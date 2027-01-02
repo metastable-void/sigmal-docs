@@ -1172,8 +1172,16 @@ sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g' \
     compiler/tests/program-token-seed-retained-caller.c \
     "$work/outline.o" "$work/retained.o" \
     -o "$work/linked-caller"
-"$work/linked-caller" "$work/seed.cbor" "$work/replay-source.sigmal" \
-    < "$work/source.sigmal" > "$work/linked.cbor"
+if ! grep -Fq 'seed = .tokenSeed;' "$work/replay-source.sigmal"; then
+    printf '%s\n' 'replay import boundary is missing' >&2
+    exit 1
+fi
+awk '$0 == "seed = .tokenSeed;" { print "converter = .wordNat;" } { print }' \
+    "$work/replay-source.sigmal" > "$work/replay-linked.sigmal"
+"$work/linked-caller" "$work/word-nat.cbor" "$work/source.sigmal" \
+    "$work/replay-linked.sigmal" \
+    < book/src/examples/selfhost-word-nat-root-source.sigmal \
+    > "$work/linked.cbor"
 printf '%s' '.p' | "$cli" check --portable "p=$work/linked.cbor" \
     --check-steps 500000000 --check-nodes 10000000
 printf '%s' '.p' | "$cli" x86_64-ir tokenReplay program \

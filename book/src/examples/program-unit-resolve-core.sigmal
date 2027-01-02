@@ -9,7 +9,7 @@
 :: Tags 1 and 3 carry two nonempty, distinct length-prefixed keys, then source.
 :: Tag 5 carries three nonempty, distinct length-prefixed keys, then source.
 :: Tag 2 reports a failed source read. A one-key length zero has no key.
-:: `one` and `oneThree` receive keys in descriptor order. Pass
+:: `oneMany`, `one`, and `oneThree` receive keys in descriptor order. Pass
 :: the same descriptors for every window of a unit and choose the matching
 :: checker profile; every key in a multi-key frame must be nonempty and distinct.
 :: The U32 word limits parser steps after scanning, including EOF. A
@@ -1322,6 +1322,15 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
         };
     }
 };
+oneMany = \ (atEof : Bool) (base : U64) (source : Bytes)
+    (names : Bindings) (entries : Externals) (allowEmpty : Bool)
+    (allowance : U32) -> Result Resolved Bytes = {
+    fault = externalFault entries allowEmpty;
+    ^ eqWord8 fault 0 {
+        False => itemError fault;
+        True => oneUnchecked atEof base source names entries allowance;
+    }
+};
 one = \ (atEof : Bool) (base : U64) (source : Bytes)
     (names : Bindings) (external : External)
     (secondExternal : Option External) (allowance : U32)
@@ -1331,11 +1340,7 @@ one = \ (atEof : Bool) (base : U64) (source : Bytes)
         Some second => withExternal external
             (withExternal second noExternals);
     };
-    fault = externalFault entries Bool.True;
-    ^ eqWord8 fault 0 {
-        False => itemError fault;
-        True => oneUnchecked atEof base source names entries allowance;
-    }
+    oneMany atEof base source names entries Bool.True allowance
 };
 oneThree = \ (atEof : Bool) (base : U64) (source : Bytes)
     (names : Bindings) (first : External) (second : External)
@@ -1343,13 +1348,12 @@ oneThree = \ (atEof : Bool) (base : U64) (source : Bytes)
     -> Result Resolved Bytes = {
     entries = withExternal first (withExternal second
         (withExternal third noExternals));
-    fault = externalFault entries Bool.False;
-    ^ eqWord8 fault 0 {
-        False => itemError fault;
-        True => oneUnchecked atEof base source names entries allowance;
-    }
+    oneMany atEof base source names entries Bool.False allowance
 };
 &{ whole = whole; one = one; oneThree = oneThree;
+   oneMany = oneMany; externalFault = externalFault;
    noBindings = noBindings;
    binding = binding; Bindings = Bindings; External = External;
+   Externals = Externals; noExternals = noExternals;
+   withExternal = withExternal;
    find = find; }

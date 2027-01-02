@@ -1,5 +1,5 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U32; U64; bitOr64; eqWord8; lowWord; shiftLeft64;
+&{ U8; U32; U64; bitOr64; eqWord8; ltWord64; lowWord; shiftLeft64;
    widen; widenWord; wrapAdd64; wrapSub64; } = .machine;
 resolver = .unitResolveCore;
 checker = .sourceCheckDependentCore;
@@ -11,15 +11,15 @@ rootValue = .sourceRootValue;
 :: source revision and unit order, supplies consecutive windows for each
 :: unit, and confirms EOF. The proof contains checked terms, not source
 :: digests or an attestation that the exported value has a chosen key. The
-:: host pins the .tokenSeed key to the first unit. A failed item returns the
+:: host pins each link key to its source unit. A failed item returns the
 :: previous state, so the same window can be corrected.
 :: The first frame is tag 3 and a little-endian U32 checking allowance.
-:: Item and confirmed-EOF frames use tags 1 and 0; tag 4 links the
-:: finished unit as .tokenSeed and starts a second unit. Tag 2 reports a failed
+:: Item and confirmed-EOF frames use tags 1 and 0; tag 4 followed by a
+:: nonempty key links the finished unit and starts the next. Tag 2 reports a failed
 :: read with code 251. Code 8 includes protocol misuse. The resolver's
 :: allowance restarts per item, while checked work accumulates across items.
-:: shortcut: this fixture uses fixed seed and tokenSeed keys. General interfaces and
-:: storage-backed checked state remain separate work.
+:: shortcut: this fixture starts with a fixed seed root; general imported
+:: interfaces and storage-backed checked state remain separate work.
 :: shortcut: state-changing steps retain native scratch; exhausted checking
 :: work requires a reset and replay with a larger allowance.
 Bytes = List U8;
@@ -28,14 +28,12 @@ cons = List.Cons U8;
 seedKey : resolver.External = &{
     text = .std.core.bytes.toList b"seed"; size = 4;
 };
-tokenSeedKey : resolver.External = &{
-    text = .std.core.bytes.toList b"tokenSeed"; size = 9;
-};
-rootImport = List.Cons kernel.Term (kernel.Term.Def 0)
-    (List.Nil kernel.Term);
+Link = &{ key : resolver.External; slot : U64; };
+Links = List Link;
+rootLink : Link = &{ key = seedKey; slot = 0 : U64; };
 State = &{ checked : Option checker.Check;
     names : resolver.Bindings; cursor : U64; allowance : U32;
-    done : Bool; linked : Option U64; };
+    done : Bool; linked : Links; };
 Frame = &{ state : State; output : Result Bytes Bytes; };
 bad = \ (state : State) (code : U8) -> Frame = &{
     state = state; output = Result.Err Bytes Bytes (cons code nil);
@@ -49,16 +47,19 @@ nameCount = \ (given : resolver.Bindings) -> Nat = ^ given {
     Nil => 0;
     Cons _ rest => Nat.S (nameCount rest);
 };
-secondKey = \ (linked : Option U64) -> Option resolver.External =
-    ^ linked {
-        None => Option.None resolver.External;
-        Some _ => Option.Some resolver.External tokenSeedKey;
-    };
-imports = \ (linked : Option U64) -> List kernel.Term = ^ linked {
-    None => rootImport;
-    Some slot => List.Cons kernel.Term (kernel.Term.Def 0)
-        (List.Cons kernel.Term (kernel.Term.Def
-            (.std.low.convert.u64.nat slot)) (List.Nil kernel.Term));
+keys = \ (linked : Links) -> resolver.Externals = ^ linked {
+    Nil => resolver.noExternals;
+    Cons first rest => resolver.withExternal first.key (keys rest);
+};
+imports = \ (linked : Links) -> List kernel.Term = ^ linked {
+    Nil => List.Nil kernel.Term;
+    Cons first rest => List.Cons kernel.Term
+        (kernel.Term.Def (.std.low.convert.u64.nat first.slot))
+        (imports rest);
+};
+linkCount = \ (linked : Links) -> U64 = ^ linked {
+    Nil => 0 : U64;
+    Cons _ rest => wrapAdd64 1 (linkCount rest);
 };
 Word = &{ value : U64; rest : Bytes; };
 read32 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
@@ -85,7 +86,7 @@ begin = \ (state : State) (input : Bytes) -> Frame = ^ state.checked {
                         checked = Option.Some checker.Check checked;
                         names = resolver.noBindings; cursor = 0 : U64;
                         allowance = lowWord read.value; done = Bool.False;
-                        linked = Option.None U64;
+                        linked = List.Cons Link rootLink (List.Nil Link);
                     };
                     output = Result.Ok Bytes Bytes nil;
                 };
@@ -96,8 +97,8 @@ begin = \ (state : State) (input : Bytes) -> Frame = ^ state.checked {
 run = \ (atEof : Bool) (state : State) (window : Bytes) -> Frame =
     ^ state.checked {
     None => bad state 8;
-    Some prior => ^ resolver.one atEof state.cursor window state.names
-        seedKey (secondKey state.linked) state.allowance {
+    Some prior => ^ resolver.oneMany atEof state.cursor window state.names
+        (keys state.linked) Bool.False state.allowance {
         Err code => &{ state = state;
             output = Result.Err Bytes Bytes code; };
         Ok item => {
@@ -159,36 +160,47 @@ run = \ (atEof : Bool) (state : State) (window : Bytes) -> Frame =
         };
     };
 };
-:: DECISION(2027-01-02): Promote the final value on an explicit next-unit frame. Why: a full 1024-definition unit can still finish and return its proof. Rejected: promotion at EOF (it would consume a nonexistent definition slot).
+:: DECISION(2027-01-02): Name each checked unit at the link frame. Why: a later unit can import any earlier result from the same session. Rejected: one fixed second key (it cannot link the parser's dependencies).
 nextUnit = \ (state : State) (input : Bytes) -> Frame =
-    ^ state.linked {
-    Some _ => bad state 8;
-    None => ^ input {
+    ^ input {
         Nil => bad state 253;
-        Cons tag rest => ^ eqWord8 tag 4 {
+        Cons tag name => ^ eqWord8 tag 4 {
             False => bad state 8;
-            True => ^ rest {
-                Cons _ _ => bad state 253;
-                Nil => ^ state.checked {
-                    None => bad state 8;
-                    Some prior => ^ checker.linkUnit prior {
-                        Err code => bad state code;
-                        Ok linked => &{
-                            state = &{
-                                checked = Option.Some checker.Check linked;
-                                names = resolver.noBindings;
-                                cursor = 0 : U64;
-                                allowance = state.allowance;
-                                done = Bool.False;
-                                linked = Option.Some U64 prior.count;
+            True => ^ state.checked {
+                None => bad state 8;
+                Some prior => ^ ltWord64 (linkCount state.linked) 256 {
+                    False => bad state 2;
+                    True => {
+                        candidate = List.Cons Link (&{
+                            key = &{ text = name;
+                                size = checker.sourceLength name; };
+                            :: linkUnit appends this result at prior.count.
+                            slot = prior.count;
+                        }) state.linked;
+                        fault = resolver.externalFault
+                            (keys candidate) Bool.False;
+                        ^ eqWord8 fault 0 {
+                            False => bad state fault;
+                            True => ^ checker.linkUnit prior {
+                                Err code => bad state code;
+                                Ok linked => &{
+                                    state = &{
+                                        checked = Option.Some checker.Check
+                                            linked;
+                                        names = resolver.noBindings;
+                                        cursor = 0 : U64;
+                                        allowance = state.allowance;
+                                        done = Bool.False;
+                                        linked = candidate;
+                                    };
+                                    output = Result.Ok Bytes Bytes nil;
+                                };
                             };
-                            output = Result.Ok Bytes Bytes nil;
-                        };
+                        }
                     };
                 };
             };
         };
-    };
 };
 step = \ (state : State) (input : Bytes) -> Frame = ^ state.done {
     True => nextUnit state input;
@@ -216,5 +228,5 @@ step = \ (state : State) (input : Bytes) -> Frame = ^ state.done {
     checked = Option.None checker.Check;
     names = resolver.noBindings; cursor = 0 : U64;
     allowance = 0 : U32; done = Bool.False;
-    linked = Option.None U64;
+    linked = List.Nil Link;
 }; step = step; }

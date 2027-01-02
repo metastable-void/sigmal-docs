@@ -20,7 +20,12 @@ static const char private_item[] = "\nprivate = 7;";
 static const char first_value[] = "\n&{ value = private; }";
 static const char second_item[] = "val = .tokenSeed;";
 static const char projected_item[] = "\nx = val.value;";
-static const char second_value[] = "\nx";
+static const char second_private[] = "\nprivate = 9;";
+static const char second_value[] = "\n&{ value = private; }";
+static const char third_left[] = "left = .tokenSeed;";
+static const char third_right[] = "\nright = .second;";
+static const char third_value[] =
+    "\n&{ left = left.value; right = right.value; }";
 
 static int feed(uint32_t resume, uint8_t tag, const char *text, size_t cap,
                 size_t *size) {
@@ -75,7 +80,7 @@ int main(void) {
         return 6;
     if (feed(1, 0, last, sizeof output, &size) != 0 || size == 0)
         return 7;
-    uint8_t source[512] = {0, 4, 's', 'e', 'e', 'd'};
+    uint8_t source[1024] = {0, 4, 's', 'e', 'e', 'd'};
     size_t at = 6;
     memcpy(source + at, first, sizeof first - 1);
     at += sizeof first - 1;
@@ -116,11 +121,24 @@ int main(void) {
     }
     if (feed(1, 0, first_value, sizeof output, &size) != 0)
         return 28;
-    if (feed(1, 4, "x", sizeof output, &size) != 4 || size != 1 ||
+    committed = scratch[5];
+    old_state = scratch[6];
+    if (feed(1, 4, "", sizeof output, &size) != 4 || size != 1 ||
         output[0] != 253)
         return 19;
-    if (feed(1, 4, "", sizeof output, &size) != 0 || size != 0)
+    if (feed(1, 4, "seed", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 6 || scratch[5] != committed ||
+        scratch[6] != old_state)
         return 22;
+    char too_long[257];
+    memset(too_long, 'q', 256);
+    too_long[256] = 0;
+    if (feed(1, 4, too_long, sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 253 ||
+        scratch[5] != committed || scratch[6] != old_state)
+        return 34;
+    if (feed(1, 4, "tokenSeed", sizeof output, &size) != 0 || size != 0)
+        return 29;
     if (feed(1, 0, "private", sizeof output, &size) != 4 || size != 1 ||
         output[0] != 5)
         return 23;
@@ -132,16 +150,27 @@ int main(void) {
     }
     if (feed(1, 1, projected_item, sizeof output, &size) != 0 || size != 0)
         return 26;
+    if (feed(1, 1, "\nprobe = .second;", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 5)
+        return 30;
+    if (feed(1, 1, second_private, sizeof output, &size) != 0 ||
+        size != 0)
+        return 31;
     if (feed(1, 0, second_value, sizeof output, &size) != 0)
         return 25;
     uint8_t linked_proof[65536];
     size_t linked_size = size;
     memcpy(linked_proof, output, size);
-    if (feed(1, 4, "", sizeof output, &size) != 4 || size != 1 ||
-        output[0] != 8)
+    committed = scratch[5];
+    old_state = scratch[6];
+    if (feed(1, 4, "tokenSeed", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 6 ||
+        scratch[5] != committed || scratch[6] != old_state)
         return 20;
     const char exported[] = "\nexported = &{ value = private; };";
-    const char final_item[] = "\nval = exported;\nx = val.value;\nx";
+    const char final_item[] = "\nval = exported;\nx = val.value;"
+                              "\nsecondPrivate = 9;"
+                              "\n&{ value = secondPrivate; }";
     source[0] = 0;
     source[1] = 4;
     memcpy(source + 2, "seed", 4);
@@ -164,5 +193,33 @@ int main(void) {
                 expected_size ? expected[0] : 0);
         return 21;
     }
+    if (feed(1, 4, "second", sizeof output, &size) != 0 || size != 0 ||
+        feed(1, 0, "private", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 5 ||
+        feed(1, 1, third_left, sizeof output, &size) != 0 ||
+        feed(1, 1, third_right, sizeof output, &size) != 0 ||
+        feed(1, 0, third_value, sizeof output, &size) != 0)
+        return 32;
+    const char second_exported[] =
+        "\nsecond_exported = &{ value = secondPrivate; };";
+    const char third_oracle[] =
+        "\nleft = exported;\nright = second_exported;"
+        "\n&{ left = left.value; right = right.value; }";
+    at -= sizeof final_item - 1;
+    const char second_defs[] =
+        "\nval = exported;\nx = val.value;\nsecondPrivate = 9;";
+    memcpy(source + at, second_defs, sizeof second_defs - 1);
+    at += sizeof second_defs - 1;
+    memcpy(source + at, second_exported, sizeof second_exported - 1);
+    at += sizeof second_exported - 1;
+    memcpy(source + at, third_oracle, sizeof third_oracle - 1);
+    at += sizeof third_oracle - 1;
+    if (rootSourceCheck(source, at, 8192, expected, sizeof expected,
+                        &expected_size, root_scratch, ROOT_WORDS) != 0 ||
+        size != expected_size || memcmp(output, expected, size) != 0)
+        return 33;
+    too_long[255] = 0;
+    if (feed(1, 4, too_long, sizeof output, &size) != 0 || size != 0)
+        return 35;
     return 0;
 }
