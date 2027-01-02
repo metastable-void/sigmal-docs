@@ -72,6 +72,7 @@ fn retained_program_checks_both_entry_paths() {
         assert!(ir.contains("i32 %resume_mode, ptr %input"));
         assert!(ir.contains("retained_unpack:"));
         assert!(ir.contains("%committed_heap_slot"));
+        assert!(ir.contains("@sigmal.program.compact(ptr %scratch"));
     }
     assert_eq!(
         Export::new("retain", 1)
@@ -112,6 +113,15 @@ step = \ (s : Bool) (x : L) -> F = ^ s {
             .kind,
         ErrorKind::Unsupported
     );
+    let closure = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-retained-closure.sigmal"
+        ))
+        .unwrap();
+    let ir = Export::new("retainClosure", 0)
+        .retained_program_ir(&closure, Target::X86_64)
+        .unwrap();
+    assert!(!ir.contains("@sigmal.program.compact(ptr %scratch"));
 }
 
 #[test]

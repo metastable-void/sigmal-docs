@@ -39,6 +39,24 @@ int check_retained(void) {
         grown[i] = scratch[i];
     const uint64_t committed = grown[5];
     const uint64_t state = grown[6];
+    uint64_t limited[512] = {0};
+    size_t checked_fallback = 0;
+    for (size_t cap = (size_t)committed + 1; cap < 512; ++cap) {
+        for (size_t i = 0; i < (size_t)committed; ++i)
+            limited[i] = scratch[i];
+        if (retained(1, second, 2, output, sizeof output, &length,
+                     limited, cap) == 0 && limited[5] > committed) {
+            if (length != 3 || output[0] != 1 || output[1] != 2 ||
+                output[2] != 3 ||
+                retained(1, third, 1, output, sizeof output, &length,
+                         limited, 512) != 0 ||
+                length != 2 || output[0] != 4 || output[1] != 5)
+                return 21;
+            ++checked_fallback;
+        }
+    }
+    if (checked_fallback < 2)
+        return 22;
     output[0] = 0xa5;
     length = 99;
     if (retained(1, second, 2, output, sizeof output, &length,
@@ -57,11 +75,18 @@ int check_retained(void) {
             return 9;
     if (retained(1, second, 2, output, sizeof output, &length, grown, 1024) != 0 ||
         length != 3 || output[0] != 1 || output[1] != 2 || output[2] != 3 ||
-        grown[5] <= committed)
+        grown[5] >= committed)
         return 4;
     if (retained(1, third, 1, output, sizeof output, &length, grown, 1024) != 0 ||
         length != 2 || output[0] != 4 || output[1] != 5)
         return 5;
+    for (size_t i = 0; i < 32; ++i) {
+        if (retained(1, first, 3, output, sizeof output, &length,
+                     grown, 1024) != 0 || grown[5] > committed ||
+            length != (i == 0 ? 1 : 3) ||
+            output[0] != (i == 0 ? 6 : 1))
+            return 20;
+    }
     if (retained(0, first, 3, output, sizeof output, &length, grown, 1024) != 0 ||
         length != 0)
         return 10;

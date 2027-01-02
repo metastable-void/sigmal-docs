@@ -3,6 +3,7 @@
 use super::*;
 use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 use crate::syntax::Literal;
+mod retained_layout;
 mod runtime;
 pub(crate) use runtime::int_program_ir;
 pub(crate) use runtime::nat_program_ir;
@@ -318,6 +319,8 @@ struct Retained {
     start: Id,
     state_key: usize,
     output_key: usize,
+    state_ty: Id,
+    layouts: Option<retained_layout::Layouts>,
 }
 
 struct Program {
@@ -673,6 +676,8 @@ impl Program {
                 start,
                 state_key: 0,
                 output_key: 0,
+                state_ty,
+                layouts: None,
             }),
             kernel: k,
         })
@@ -778,6 +783,7 @@ impl Program {
             retained.output_key = *keys
                 .get(&"output".into())
                 .ok_or_else(|| Diagnostic::unsupported("missing retained output key"))?;
+            retained.layouts = retained_layout::Layouts::for_type(k, retained.state_ty, &keys)?;
         }
         Ok(program)
     }

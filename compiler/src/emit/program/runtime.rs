@@ -299,19 +299,22 @@ decode_done:
             "output_count_start",
             Some((nonnegative, negative)),
         ),
-        Output::List => emit_output(&mut ir, size, None, "output_count_start", "0", false),
+        Output::List => emit_output(&mut ir, size, None, "output_count_start", "0", None),
         Output::Result(ok, err) => emit_output(
             &mut ir,
             size,
             Some((ok, err)),
             "output_count_start",
             "0",
-            program.retained.is_some(),
+            program
+                .retained
+                .as_ref()
+                .map(|retained| retained.layouts.is_some()),
         ),
         Output::ResultNatList(ok, err) => {
             emit_mixed_result_dispatch(&mut ir, ok, err);
             emit_nat_output(&mut ir, size, "nat_output_start", None);
-            emit_output(&mut ir, size, None, "list_output_start", "4", false);
+            emit_output(&mut ir, size, None, "list_output_start", "4", None);
         }
     }
     if nat_input {
@@ -341,6 +344,9 @@ decode_done:
         ir.push_str("resume:\n  ret i32 0\ndispatch:\n  ret i32 1\nexhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     }
     emit_helpers(&mut ir, &program.memo, program.retained.is_some());
+    if let Some(layouts) = program.retained.as_ref().and_then(|r| r.layouts.as_ref()) {
+        retained_layout::emit_compactor(&mut ir, layouts);
+    }
     if nat_input
         || matches!(
             program.output,
@@ -1136,7 +1142,7 @@ fn emit_output(
     result_tags: Option<(usize, usize)>,
     start: &str,
     plain_status: &str,
-    retained: bool,
+    compaction: Option<bool>,
 ) {
     writeln!(ir, "{start}:").unwrap();
     if let Some((ok, err)) = result_tags {
@@ -1202,11 +1208,20 @@ output_write_more:
     } else {
         plain_status
     };
-    if retained {
+    if let Some(compact) = compaction {
         // DECISION(2027-01-02): Reuse the committed heap for an unchanged returned state. Why: memo overlays keep old cells immutable, and the reply is already copied.
-        ir.push_str("output_success:\n  %retained_heap = load i64, ptr %heap_slot, align 1\n  %same_state = icmp eq i64 %retained_state, %retained_state_input\n  %reuse_heap = and i1 %resume_flag, %same_state\n  %old_heap = load i64, ptr %committed_heap_slot, align 1\n  %next_heap = select i1 %reuse_heap, i64 %old_heap, i64 %retained_heap\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %next_heap, ptr %committed_heap_slot, align 1\n");
+        ir.push_str("output_success:\n  %retained_heap = load i64, ptr %heap_slot, align 1\n  %same_state = icmp eq i64 %retained_state, %retained_state_input\n  %reuse_heap = and i1 %resume_flag, %same_state\n  %old_heap = load i64, ptr %committed_heap_slot, align 1\n");
+        if compact {
+            ir.push_str("  br i1 %reuse_heap, label %retain_reuse, label %retain_compact\nretain_compact:\n  %compact_ok = call i1 @sigmal.program.compact(ptr %scratch, i64 %retained_state, i64 %retained_heap, i64 %scratch_size)\n  br i1 %compact_ok, label %retain_compacted, label %retain_append\nretain_compacted:\n  %compact_state = load i64, ptr %value_slot, align 1\n  %compact_heap = load i64, ptr %heap_slot, align 1\n  store i64 %compact_state, ptr %state_slot, align 1\n  store i64 %compact_heap, ptr %committed_heap_slot, align 1\n  br label %retain_done\nretain_append:\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %retained_heap, ptr %committed_heap_slot, align 1\n  br label %retain_done\nretain_reuse:\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %old_heap, ptr %committed_heap_slot, align 1\n  br label %retain_done\nretain_done:\n");
+        } else {
+            ir.push_str("  %next_heap = select i1 %reuse_heap, i64 %old_heap, i64 %retained_heap\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %next_heap, ptr %committed_heap_slot, align 1\n");
+        }
     }
-    let label = if retained { "" } else { "output_success:\n" };
+    let label = if compaction.is_some() {
+        ""
+    } else {
+        "output_success:\n"
+    };
     if size == "i32" {
         writeln!(ir, "{label}  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 {status}").unwrap();
     } else {
