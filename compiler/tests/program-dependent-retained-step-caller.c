@@ -314,5 +314,35 @@ int main(void) {
         finish_and_link("_", "", sizeof output, &size) != 0 ||
         feed(1, 0, "._", sizeof output, &size) != 0 || size == 0)
         return 47;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        finish_and_link("record", "&{ value = 7; }", sizeof output,
+                        &size) != 0)
+        return 48;
+    committed = scratch[5];
+    old_state = scratch[6];
+    if (feed(1, 0, ".record.missing", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 7 ||
+        scratch[5] != committed || scratch[6] != old_state ||
+        feed(1, 0, ".record.value", sizeof output, &size) != 0 || size == 0)
+        return 51;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        finish_and_link("record", "&{ value = 7; }", sizeof output,
+                        &size) != 0 ||
+        feed(1, 1, "f = \\ (x : .seed.core.Nat) -> .seed.core.Nat = x;",
+             sizeof output, &size) != 0 ||
+        feed(1, 0, "f (.record.value)", sizeof output, &size) != 0 ||
+        size == 0)
+        return 49;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        finish_and_link("identity",
+                        "\\ (x : .seed.core.Nat) -> .seed.core.Nat = x",
+                        sizeof output, &size) != 0 ||
+        feed(1, 0, ".identity 7", sizeof output, &size) != 0 || size == 0)
+        return 50;
     return 0;
 }

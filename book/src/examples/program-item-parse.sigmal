@@ -12,8 +12,9 @@
 :: Ok is a list of kind/start/end records, usually child-before-parent;
 :: initializer markers precede their values: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
-:: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
-:: 13 later arm key, 14 match close, 15 projection with the key span,
+:: 6 binder, 7 binder close, 10 an external root with its key span
+:: (the resolver supplies its slot), 11 a resolver-folded sort, 12 first arm
+:: key, 13 later arm key, 14 match close, 15 projection with the key span,
 :: 17 enum key and 18 enum close, 20 local binder after its initializer,
 :: 21 local close, 22 block open, 23 block close, 24 record open,
 :: 25 record type field, 26 record value field, 27 record close, and
@@ -25,8 +26,8 @@
 :: Checking constructor keys belongs to
 :: the dependent source checker. After kind 12 or 13, each kind 6 has no domain
 :: row; a match checker supplies each constructor-field type before kind 7.
-:: shortcut: projection takes a bare text receiver and text-key chain;
-:: extend it with computed keys and grouped receivers for general parsing.
+:: shortcut: projection takes a bare text receiver or an external root,
+:: followed by text keys; extend it with computed keys and grouped receivers.
 :: shortcut: an empty match returns unsupported until its row stream can
 :: distinguish an inner empty match close from its enclosing match close.
 :: shortcut: grouped typed pattern binders return unsupported.
@@ -1126,24 +1127,28 @@ startRecord = \ (s : State) (t : Token) -> Step =
     });
 };
 projectionTree = \ (rows : Entries)
-    -> U64 -> U8 -> Result Tree U8 = ^ rows {
-    Nil => \ (end : U64) (depth : U8) -> Result Tree U8 =
+    -> U64 -> U64 -> U8 -> Result Tree U8 = ^ rows {
+    Nil => \ (first : U64) (end : U64) (depth : U8) -> Result Tree U8 =
         Result.Err Tree U8 1;
-    Cons head rest => \ (end : U64) (depth : U8)
+    Cons head rest => \ (first : U64) (end : U64) (depth : U8)
         -> Result Tree U8 = ^ eqWord8 head.kind 15 {
         True => ^ eqWord8 depth 63 {
             True => Result.Err Tree U8 4;
-            False => projectionTree rest end (wrapAdd8 depth 1);
+            False => projectionTree rest first end (wrapAdd8 depth 1);
         };
         False => ^ eqWord8 head.kind 1 {
-            False => Result.Err Tree U8 1;
-            True => Result.Ok Tree U8 (&{ kind = 1; first = head.first;
+            False => ^ eqWord8 head.kind 10 {
+                False => Result.Err Tree U8 1;
+                True => Result.Ok Tree U8 (&{ kind = 1; first = first;
+                    end = end; depth = depth; });
+            };
+            True => Result.Ok Tree U8 (&{ kind = 1; first = first;
                 end = end; depth = depth; });
         };
     };
 };
 projectLeaf = \ (s : State) (t : Token) -> Step =
-    ^ projectionTree s.rows t.end 1 {
+    ^ projectionTree s.rows t.first t.end 1 {
     Err code => Step.Failure code;
     Ok projected => ^ merge s.current projected s.rows {
         Err code => Step.Failure code;
@@ -1512,31 +1517,61 @@ projectionKeys = \ (fuel : Nat)
         };
     };
 };
+preparedPath = \ (first : U64) (path : Chain) (s : State)
+    -> Result Prepared U8 = Result.Ok Prepared U8 (&{
+    current = &{ kind = 15; first = first;
+        end = path.last.end; rest = path.last.rest; };
+    state = &{ frames = s.frames; arrows = s.arrows;
+        depth = s.depth; current = s.current;
+        previous = s.previous; rows = path.rows; };
+});
+:: DECISION(2027-01-03): Parse an external root as an ordinary operand. Why: imported functions must work inside calls and under binders for the source checker to check its own parser. Rejected: a special whole-expression path (it cannot parse rooted calls).
 prepareProjection = \ (t : Token) (s : State)
     -> Result Prepared U8 = ^ eqWord8 t.kind 15 {
     True => Result.Err Prepared U8 2;
-    False => ^ eqWord8 t.kind 1 {
-        False => plain t s;
-        True => ^ token t.rest {
-            None => plain t s;
-            Some dot => ^ eqWord8 dot.kind 46 {
-                False => plain t s;
-                True => ^ ltWord64 t.first t.end {
-                    False => Result.Err Prepared U8 1;
-                    True => ^ projectionKeys 63 t
-                        (entry (&{ kind = 1; first = t.first;
-                            end = t.end; }) s.rows) {
-                        Err code => Result.Err Prepared U8 code;
-                        Ok path => Result.Ok Prepared U8 (&{
-                            current = &{ kind = 15;
-                                first = path.last.first;
-                                end = path.last.end;
-                                rest = path.last.rest; };
-                            state = &{ frames = s.frames;
-                                arrows = s.arrows; depth = s.depth;
-                                current = s.current; previous = s.previous;
-                                rows = path.rows; };
-                        });
+    False => ^ eqWord8 t.kind 46 {
+        True => ^ s.current {
+            Some _ => plain t s;
+            None => ^ token t.rest {
+                None => Result.Err Prepared U8 1;
+                Some key => ^ scannerFault key.kind {
+                    Some code => Result.Err Prepared U8 code;
+                    None => ^ lambdaBinder key.kind {
+                        False => Result.Err Prepared U8 1;
+                        True => ^ ltWord64 t.first t.end {
+                            False => Result.Err Prepared U8 1;
+                            True => ^ ltWord64 key.first key.end {
+                                False => Result.Err Prepared U8 1;
+                                True => ^ ltWord64 key.first t.end {
+                                    True => Result.Err Prepared U8 1;
+                                    False => ^ projectionKeys 63 key
+                                        (entry (&{ kind = 10;
+                                            first = key.first;
+                                            end = key.end; }) s.rows) {
+                                        Err code => Result.Err Prepared U8 code;
+                                        Ok path => preparedPath t.first path s;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        False => ^ eqWord8 t.kind 1 {
+            False => plain t s;
+            True => ^ token t.rest {
+                None => plain t s;
+                Some dot => ^ eqWord8 dot.kind 46 {
+                    False => plain t s;
+                    True => ^ ltWord64 t.first t.end {
+                        False => Result.Err Prepared U8 1;
+                        True => ^ projectionKeys 63 t
+                            (entry (&{ kind = 1; first = t.first;
+                                end = t.end; }) s.rows) {
+                            Err code => Result.Err Prepared U8 code;
+                            Ok path => preparedPath t.first path s;
+                        };
                     };
                 };
             };

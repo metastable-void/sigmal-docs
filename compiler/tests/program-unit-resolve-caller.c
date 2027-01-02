@@ -220,9 +220,18 @@ int check_unit_resolve(void) {
         length != 1 || output[0] != 1 ||
         run_key("nat", ".1", 0, 100, output, &length) != 4 ||
         length != 1 || output[0] != 1 ||
-        run_key("nat", ".nat.x", 0, 100, output, &length) != 4 ||
-        length != 1 || output[0] != 2)
+        run_key("nat", ".nat.x", 0, 100, output, &length) != 0 ||
+        length != 2 * 17 || !row(output, 0, 10, 1, 0) ||
+        !row(output, 1, 15, 5, 6))
         return 215;
+    if (run_key("std", ".std.core.value", 0, 100, output, &length) != 0 ||
+        length != 3 * 17 || !row(output, 0, 10, 1, 0) ||
+        !row(output, 1, 15, 5, 9) ||
+        !row(output, 2, 15, 10, 15) ||
+        run_key("nat", "f=.nat;f (.nat)", 0, 100, output, &length) != 0 ||
+        length != 5 * 17 || !row(output, 3, 10, 11, 0) ||
+        !row(output, 4, 4, 7, 15))
+        return 217;
     if (run_two_tag(3, "b", "l", "U8=.b;List=.l;U8",
                     output, &length) != 0 || length != 5 * 17 ||
         !row(output, 0, 10, 4, 0) || !row(output, 2, 10, 12, 1) ||
@@ -371,7 +380,8 @@ int check_unit_resolve(void) {
                 output, &length) != 4 || length != 1 || output[0] != 1)
         return 60;
     if (run_key("nat", "N=.nat.x;0", 0, 10,
-                output, &length) != 4 || length != 1 || output[0] != 2)
+                output, &length) != 0 || length != 4 * 17 ||
+        !row(output, 0, 10, 3, 0) || !row(output, 1, 15, 7, 8))
         return 56;
     if (run_key("nat", "N=.nat;N=0;N", 0, 15,
                 output, &length) != 4 || length != 1 || output[0] != 6)

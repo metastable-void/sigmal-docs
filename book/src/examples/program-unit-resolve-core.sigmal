@@ -22,7 +22,7 @@
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
 :: enters scope at kind 6 and leaves at kind 7. Kind 10 names an external key
-:: index through its end field from an exact `.key` initializer or final value.
+:: index through its end field from a rooted operand such as `.key.field`.
 :: Kind 11 is a finite sort after
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda or
@@ -284,10 +284,6 @@ isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
             };
         };
     };
-};
-isRootKey = \ (kind : U8) -> Bool = ^ isName kind {
-    True => Bool.True;
-    False => eqWord8 kind 95;
 };
 beforeKey = \ (rows : Rows) -> Bool = ^ rows {
     Nil => Bool.False;
@@ -569,61 +565,6 @@ rowScope = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
     };
-resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
-    (names : Bindings) (bytes : Bytes) -> Result Bytes Bytes = ^ fuel {
-    Zero => ^ bytes {
-        Nil => Result.Ok Bytes Bytes nil;
-        Cons _ _ => error 3;
-    };
-    S k => ^ bytes {
-        Nil => Result.Ok Bytes Bytes nil;
-        Cons _ _ => ^ token bytes {
-            None => error 253;
-            Some t => ^ duplicateArmBinders k source base size t {
-                True => error 6;
-                False => {
-                ^ rowScope source base size t names {
-                Err code => error code;
-                Ok scope => ^ resolveRows k source base size scope t.rest {
-                    Err code => Result.Err Bytes Bytes code;
-                    Ok tail => ^ isName t.kind {
-                        True => ^ lookup source base size t.first t.end names {
-                            None => error 5;
-                            Some binder => Result.Ok Bytes Bytes
-                                (record 8 t.first binder tail);
-                        };
-                        False => Result.Ok Bytes Bytes
-                            (record t.kind t.first t.end tail);
-                    };
-                };
-                }
-                };
-            };
-        };
-    };
-};
-parseExpression = \ (source : Bytes) (base : U64) (size : U64)
-    (names : Bindings) (rows : Rows) (at : U64) (allowance : U32)
-    -> Result Bytes Bytes = {
-    input = encode rows (record 5 at at nil);
-    ^ .itemParse input allowance {
-        Err code => Result.Err Bytes Bytes code;
-        Ok tree => resolveRows (length tree) source base size names tree;
-    }
-};
-rootKey = \ (rows : Rows) -> Option Row = ^ rows {
-    Nil => Option.None Row;
-    Cons dot rest => ^ eqWord8 dot.kind 46 {
-        False => Option.None Row;
-        True => ^ rest {
-            Nil => Option.Some Row dot;
-            Cons key tail => ^ tail {
-                Nil => Option.Some Row key;
-                Cons _ _ => Option.None Row;
-            };
-        };
-    };
-};
 keyMatches = \ (source : Bytes) (base : U64) (size : U64) (key : Row)
     (external : External) -> Bool = ^ valid base size key.first key.end {
     False => Bool.False;
@@ -643,21 +584,60 @@ externalIndex = \ (source : Bytes) (base : U64) (size : U64)
             (wrapAdd64 index 1);
     };
 };
-:: DECISION(2027-01-03): Resolve exact external roots in both initializer and final positions. Why: both positions select the same caller-supplied value. Rejected: a final-only lookup (it duplicates external-index rules).
-parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
-    (names : Bindings)
-    (rows : Rows) (at : U64) (allowance : U32)
-    (externals : Externals)
-    -> Result Bytes Bytes = ^ rootKey rows {
-    None => parseExpression source base size names rows at allowance;
-    Some key => ^ isRootKey key.kind {
-        False => error 1;
-        True => ^ externalIndex source base size key externals 0 {
-            None => error 5;
-            Some index => Result.Ok Bytes Bytes
-                (record 10 key.first index nil);
+resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
+    (names : Bindings) (bytes : Bytes) (externals : Externals)
+    -> Result Bytes Bytes = ^ fuel {
+    Zero => ^ bytes {
+        Nil => Result.Ok Bytes Bytes nil;
+        Cons _ _ => error 3;
+    };
+    S k => ^ bytes {
+        Nil => Result.Ok Bytes Bytes nil;
+        Cons _ _ => ^ token bytes {
+            None => error 253;
+            Some t => ^ duplicateArmBinders k source base size t {
+                True => error 6;
+                False => {
+                ^ rowScope source base size t names {
+                Err code => error code;
+                Ok scope => ^ resolveRows k source base size scope t.rest
+                    externals {
+                    Err code => Result.Err Bytes Bytes code;
+                    Ok tail => ^ isName t.kind {
+                        True => ^ lookup source base size t.first t.end names {
+                            None => error 5;
+                            Some binder => Result.Ok Bytes Bytes
+                                (record 8 t.first binder tail);
+                        };
+                        False => ^ eqWord8 t.kind 10 {
+                            False => Result.Ok Bytes Bytes
+                                (record t.kind t.first t.end tail);
+                            True => ^ externalIndex source base size (&{
+                                kind = t.kind; first = t.first;
+                                end = t.end; }) externals 0 {
+                                None => error 5;
+                                Some index => Result.Ok Bytes Bytes
+                                    (record 10 t.first index tail);
+                            };
+                        };
+                    };
+                };
+                }
+                };
+            };
         };
     };
+};
+parseExpression = \ (source : Bytes) (base : U64) (size : U64)
+    (names : Bindings) (rows : Rows) (at : U64) (allowance : U32)
+    (externals : Externals)
+    -> Result Bytes Bytes = {
+    input = encode rows (record 5 at at nil);
+    ^ .itemParse input allowance {
+        Err code => Result.Err Bytes Bytes code;
+        Ok tree => resolveRows (length tree) source base size names tree
+            externals;
+    }
 };
 uninitializedTypedHead = \ (rows : Rows) -> Bool = ^ rows {
     Nil => Bool.False;
@@ -887,7 +867,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                     part.tail values.names values.out allowance externals;
                 None => ^ rest {
                     Nil => ^ eqWord8 part.stop 5 {
-                        True => ^ parseInitializer here first.first size names
+                        True => ^ parseExpression here first.first size names
                             part.rows part.stopFirst allowance externals {
                             Err code => Result.Err Bytes Bytes code;
                             Ok tree => Result.Ok Bytes Bytes
@@ -902,7 +882,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                                 False => error 1;
                                 True => ^ lookup here first.first size first.first first.end names {
                                     Some _ => error 6;
-                                    None => ^ parseInitializer here first.first size
+                                    None => ^ parseExpression here first.first size
                                         (^ opensSelf rhs {
                                             False => names;
                                             True => binding (&{
@@ -944,7 +924,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                             };
                             True => ^ uninitializedTypedHead part.rows {
                                 True => error 1;
-                                False => ^ parseInitializer here first.first size
+                                False => ^ parseExpression here first.first size
                                     names part.rows part.stopFirst allowance
                                     externals {
                                     Err code => Result.Err Bytes Bytes code;
@@ -1154,7 +1134,7 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
                     text = at c.source c.base c.binder.first;
                     first = c.binder.first;
                 }) c.names;
-                ^ parseInitializer c.source c.base c.size
+                ^ parseExpression c.source c.base c.size
                     (^ opensSelf c.rhs {
                         False => c.names;
                         True => selfName;
@@ -1293,7 +1273,7 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                     False => ^ uninitializedTypedHead
                                                         part.rows {
                                                     True => itemError 1;
-                                                    False => ^ parseInitializer
+                                                    False => ^ parseExpression
                                                         source base size names
                                                         part.rows part.stopFirst
                                                         allowance externals {

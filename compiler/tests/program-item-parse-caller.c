@@ -1065,6 +1065,64 @@ int check_item_parse(void) {
     if (run(input, 5, output, &length) != 4 || length != 1 ||
         output[0] != 1)
         return 207;
+    {
+        const uint8_t kinds[] = {1, 40, 46, 1, 46, 1, 41, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 4 * 17 || !equal(output, 1, 10, 3, 4) ||
+            !equal(output, 2, 15, 5, 6) || !equal(output, 3, 4, 0, 7))
+            return 215;
+        token(input, 46, 0, 1);
+        token(input + 17, 95, 1, 2);
+        token(input + 34, 5, 2, 2);
+        if (run(input, 3, output, &length) != 0 || length != 17 ||
+            !equal(output, 0, 10, 1, 2))
+            return 216;
+        token(input + 17, 2, 1, 2);
+        if (run(input, 3, output, &length) != 4 || length != 1 ||
+            output[0] != 1)
+            return 217;
+        token(input + 17, 5, 1, 1);
+        if (run(input, 2, output, &length) != 4 || length != 1 ||
+            output[0] != 1)
+            return 218;
+        token(input, 1, 0, 1);
+        token(input + 17, 46, 2, 3);
+        token(input + 34, 1, 3, 4);
+        token(input + 51, 5, 4, 4);
+        if (run(input, 4, output, &length) != 0 || length != 2 * 17 ||
+            !equal(output, 0, 1, 0, 1) ||
+            !equal(output, 1, 15, 3, 4))
+            return 219;
+        const uint8_t grouped[] = {40, 1, 1, 41, 46, 1, 5};
+        for (size_t i = 0; i < sizeof(grouped); ++i)
+            token(input + i * 17, grouped[i], i,
+                  i + (grouped[i] != 5));
+        if (run(input, sizeof(grouped), output, &length) != 4 ||
+            length != 1 || output[0] != 2)
+            return 220;
+    }
+    for (size_t links = 62; links <= 63; ++links) {
+        token(input, 46, 0, 1);
+        token(input + 17, 1, 1, 2);
+        for (size_t i = 0; i < links; ++i) {
+            token(input + (2 * i + 2) * 17, 46, 2 * i + 2,
+                  2 * i + 3);
+            token(input + (2 * i + 3) * 17, 1, 2 * i + 3,
+                  2 * i + 4);
+        }
+        token(input + (2 * links + 2) * 17, 5, 2 * links + 2,
+              2 * links + 2);
+        size_t count = 2 * links + 3;
+        int status = run(input, count, output, &length);
+        if (links == 62 && (status != 0 || length != 63 * 17 ||
+                            !equal(output, 0, 10, 1, 2) ||
+                            !equal(output, 62, 15, 125, 126)))
+            return 221;
+        if (links == 63 && (status != 4 || length != 1 || output[0] != 4))
+            return 222;
+    }
     return scratch[262144] == UINT64_C(0x123456789abcdef0) ? 0 : 6;
 }
 

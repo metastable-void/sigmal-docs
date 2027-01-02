@@ -1257,7 +1257,7 @@ printf '\nadvance\n' >> "$work/retained-parser-full.sigmal"
     printf '%s\n' 'retained full parser check failed' >&2
     exit 1
 }
-if ! grep -Fq 'retained checked 95 items' "$work/retained-parser-full.err"; then
+if ! grep -Fq 'retained checked 96 items' "$work/retained-parser-full.err"; then
     cat "$work/retained-parser-full.err" >&2
     printf '%s\n' 'retained full parser item count changed' >&2
     exit 1
@@ -1300,7 +1300,7 @@ for mutation in state group; do
         exit 1
     fi
 done
-# DECISION(2027-01-02): Check the parser entry with the ordinary converter. Why: the seed parser rejects rooted calls in expression position, and its root has no converter. Rejected: a compiler-only conversion primitive (it would bypass self-hosting).
+# DECISION(2027-01-03): Check the parser entry with the ordinary converter. Why: the seed root has no standard converter yet. Rejected: a compiler-only conversion primitive (it would bypass self-hosting).
 if ! grep -q '^pred = ' book/src/examples/selfhost-word-nat-root-source.sigmal ||
    ! grep -q '^wordNat$' book/src/examples/selfhost-word-nat-root-source.sigmal; then
     printf '%s\n' 'word-to-Nat source boundary is missing' >&2
@@ -1324,7 +1324,7 @@ fi
     printf '%s\n' 'retained parser entry check failed' >&2
     exit 1
 }
-if ! grep -Fq 'retained checked 103 items' "$work/retained-parser-entry.err"; then
+if ! grep -Fq 'retained checked 104 items' "$work/retained-parser-entry.err"; then
     cat "$work/retained-parser-entry.err" >&2
     printf '%s\n' 'retained parser entry item count changed' >&2
     exit 1
