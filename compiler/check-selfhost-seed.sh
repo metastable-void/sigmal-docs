@@ -358,12 +358,45 @@ sed -n '/^Prepared = /,/^advance = /{
 printf '%s\n' 'prepare' >> "$work/parser-prepare.sigmal"
 "$work/source-caller" < "$work/parser-prepare.sigmal" \
     > "$work/parser-prepare.cbor"
-printf '%s' '.p' | "$cli" check \
-    --check-steps 500000000 --check-nodes 10000000 \
-    --portable "p=$work/parser-prepare.cbor"
+# DECISION(2027-01-02): Compare open prepare values through a checked identity proof. Why: direct Rust proof export unfolds projectionKeys 63 beyond its depth limit. Rejected: comparing constant results (it drops unused definitions).
+sed '$d' "$work/parser-prepare.sigmal" \
+    > "$work/parser-prepare-conversion.sigmal"
+cat book/src/examples/selfhost-parser-prepare-conversion.sigmal \
+    >> "$work/parser-prepare-conversion.sigmal"
+proof_line=$(($(wc -l < "$work/parser-prepare-conversion.sigmal") - 1))
 "$cli" check --check-steps 500000000 --check-nodes 10000000 \
     --unit seed=book/src/examples/selfhost-bool-root.sigmal \
-    < "$work/parser-prepare.sigmal"
+    --portable "p=$work/parser-prepare.cbor" \
+    < "$work/parser-prepare-conversion.sigmal"
+sed 's/projectionKeys 63 t/projectionKeys 62 t/' \
+    "$work/parser-prepare-conversion.sigmal" \
+    > "$work/parser-prepare-wrong-fuel.sigmal"
+sed 's/rows = path.rows;/rows = s.rows;/' \
+    "$work/parser-prepare-conversion.sigmal" \
+    > "$work/parser-prepare-wrong-rows.sigmal"
+for mutation in fuel rows; do
+    if cmp -s "$work/parser-prepare-conversion.sigmal" \
+        "$work/parser-prepare-wrong-$mutation.sigmal"; then
+        printf '%s\n' "parser preparation $mutation mutation missed its target" >&2
+        exit 1
+    fi
+    if "$cli" check --check-steps 500000000 --check-nodes 10000000 \
+        --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+        --portable "p=$work/parser-prepare.cbor" \
+        < "$work/parser-prepare-wrong-$mutation.sigmal" \
+        > /dev/null 2> "$work/parser-prepare-wrong-$mutation.err"; then
+        printf '%s\n' "wrong parser preparation $mutation was accepted" >&2
+        exit 1
+    fi
+    if ! grep -Fq "<stdin>:$proof_line:" \
+        "$work/parser-prepare-wrong-$mutation.err" || \
+        ! grep -Fq 'expression does not have the expected type' \
+            "$work/parser-prepare-wrong-$mutation.err"; then
+        cat "$work/parser-prepare-wrong-$mutation.err" >&2
+        printf '%s\n' "wrong parser preparation $mutation failed for another reason" >&2
+        exit 1
+    fi
+done
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"

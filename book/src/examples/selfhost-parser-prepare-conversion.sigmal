@@ -1,0 +1,8 @@
+:: The self-hosting gate appends this fragment to the parser preparation definitions.
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+PrepType = Token -> State -> Result Prepared U8;
+proof : Same PrepType checked prepare = Same.Refl PrepType checked;
+proof
