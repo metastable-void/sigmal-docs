@@ -22,7 +22,7 @@
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
 :: enters scope at kind 6 and leaves at kind 7. Kind 10 names an external key
-:: index through its end field from an exact `name = .key;` initializer.
+:: index through its end field from an exact `.key` initializer or final value.
 :: Kind 11 is a finite sort after
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda or
@@ -284,6 +284,10 @@ isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
             };
         };
     };
+};
+isRootKey = \ (kind : U8) -> Bool = ^ isName kind {
+    True => Bool.True;
+    False => eqWord8 kind 95;
 };
 beforeKey = \ (rows : Rows) -> Bool = ^ rows {
     Nil => Bool.False;
@@ -639,13 +643,14 @@ externalIndex = \ (source : Bytes) (base : U64) (size : U64)
             (wrapAdd64 index 1);
     };
 };
+:: DECISION(2027-01-03): Resolve exact external roots in both initializer and final positions. Why: both positions select the same caller-supplied value. Rejected: a final-only lookup (it duplicates external-index rules).
 parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
     (names : Bindings)
     (rows : Rows) (at : U64) (allowance : U32)
     (externals : Externals)
     -> Result Bytes Bytes = ^ rootKey rows {
     None => parseExpression source base size names rows at allowance;
-    Some key => ^ isName key.kind {
+    Some key => ^ isRootKey key.kind {
         False => error 1;
         True => ^ externalIndex source base size key externals 0 {
             None => error 5;
@@ -882,8 +887,8 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                     part.tail values.names values.out allowance externals;
                 None => ^ rest {
                     Nil => ^ eqWord8 part.stop 5 {
-                        True => ^ parseExpression here first.first size names part.rows
-                            part.stopFirst allowance {
+                        True => ^ parseInitializer here first.first size names
+                            part.rows part.stopFirst allowance externals {
                             Err code => Result.Err Bytes Bytes code;
                             Ok tree => Result.Ok Bytes Bytes
                                 (flatten (chunk tree out) nil);
@@ -939,8 +944,9 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                             };
                             True => ^ uninitializedTypedHead part.rows {
                                 True => error 1;
-                                False => ^ parseExpression here first.first size
-                                    names part.rows part.stopFirst allowance {
+                                False => ^ parseInitializer here first.first size
+                                    names part.rows part.stopFirst allowance
+                                    externals {
                                     Err code => Result.Err Bytes Bytes code;
                                     Ok tree => Result.Ok Bytes Bytes
                                         (flatten (chunk tree out) nil);
@@ -1287,10 +1293,10 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                     False => ^ uninitializedTypedHead
                                                         part.rows {
                                                     True => itemError 1;
-                                                    False => ^ parseExpression
+                                                    False => ^ parseInitializer
                                                         source base size names
                                                         part.rows part.stopFirst
-                                                        allowance {
+                                                        allowance externals {
                                                     Err code => Result.Err
                                                         Resolved Bytes code;
                                                     Ok tree => {

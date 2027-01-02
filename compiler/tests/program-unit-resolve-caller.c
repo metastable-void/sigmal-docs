@@ -204,6 +204,25 @@ int check_unit_resolve(void) {
         !row(output, 0, 10, 5, 0) || !row(output, 2, 10, 15, 1) ||
         !row(output, 4, 8, 20, 0))
         return 119;
+    if (run_key("nat", ".nat", 0, 100, output, &length) != 0 ||
+        length != 17 || !row(output, 0, 10, 1, 0) ||
+        run_two("nat", "list", "x=.nat;.list", output, &length) != 0 ||
+        length != 3 * 17 || !row(output, 2, 10, 8, 1))
+        return 214;
+    if (run_key("_", "._", 0, 100, output, &length) != 0 ||
+        length != 17 || !row(output, 0, 10, 1, 0) ||
+        run_key("_", "x=._;x", 0, 100, output, &length) != 0 ||
+        length != 3 * 17 || !row(output, 0, 10, 3, 0))
+        return 216;
+    if (run_key("nat", ".missing", 0, 100, output, &length) != 4 ||
+        length != 1 || output[0] != 5 ||
+        run_key("nat", ".", 0, 100, output, &length) != 4 ||
+        length != 1 || output[0] != 1 ||
+        run_key("nat", ".1", 0, 100, output, &length) != 4 ||
+        length != 1 || output[0] != 1 ||
+        run_key("nat", ".nat.x", 0, 100, output, &length) != 4 ||
+        length != 1 || output[0] != 2)
+        return 215;
     if (run_two_tag(3, "b", "l", "U8=.b;List=.l;U8",
                     output, &length) != 0 || length != 5 * 17 ||
         !row(output, 0, 10, 4, 0) || !row(output, 2, 10, 12, 1) ||

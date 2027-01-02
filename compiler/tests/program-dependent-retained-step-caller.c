@@ -300,5 +300,19 @@ int main(void) {
                 empty_status, size, size ? output[0] : 0);
         return 44;
     }
+    committed = scratch[5];
+    old_state = scratch[6];
+    if (feed(1, 0, ".missing", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 5 ||
+        scratch[5] != committed || scratch[6] != old_state)
+        return 45;
+    if (feed(1, 0, ".empty", sizeof output, &size) != 0 || size == 0)
+        return 46;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        finish_and_link("_", "", sizeof output, &size) != 0 ||
+        feed(1, 0, "._", sizeof output, &size) != 0 || size == 0)
+        return 47;
     return 0;
 }
