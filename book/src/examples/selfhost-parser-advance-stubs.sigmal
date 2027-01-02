@@ -1,0 +1,23 @@
+Prepared = &{ current : Token; state : State; };
+prepare = \ (t : Token) (s : State) -> Result Prepared U8 =
+    ^ eqWord8 t.kind 0 {
+        True => Result.Err Prepared U8 7;
+        False => Result.Ok Prepared U8 (&{
+            current = &{ kind = t.kind; first = t.first; end = t.end;
+                rest = cons t.kind t.rest; };
+            state = &{ frames = s.frames; arrows = s.arrows;
+                depth = wrapAdd8 s.depth 1; current = s.current;
+                previous = s.previous; rows = s.rows; };
+        });
+    };
+phaseStep = \ (s : State) (t : Token) -> Option Step =
+    ^ eqWord8 t.kind 1 {
+        True => Option.Some Step (Step.Continue s);
+        False => Option.None Step;
+    };
+startMatch = \ (s : State) (t : Token) -> Step =
+    Step.Complete (cons 11 (cons s.depth t.rest));
+matchDelimiter = \ (s : State) (t : Token) -> Step =
+    Step.Complete (cons 12 (cons s.depth t.rest));
+ordinary = \ (s : State) (t : Token) -> Step =
+    Step.Complete (cons 13 (cons s.depth t.rest));

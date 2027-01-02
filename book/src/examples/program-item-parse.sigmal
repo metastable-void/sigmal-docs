@@ -1125,10 +1125,12 @@ startRecord = \ (s : State) (t : Token) -> Step =
             end = t.end; }) s.rows;
     });
 };
-projectionTree = \ (rows : Entries) (end : U64) (depth : U8)
-    -> Result Tree U8 = ^ rows {
-    Nil => Result.Err Tree U8 1;
-    Cons head rest => ^ eqWord8 head.kind 15 {
+projectionTree = \ (rows : Entries)
+    -> U64 -> U8 -> Result Tree U8 = ^ rows {
+    Nil => \ (end : U64) (depth : U8) -> Result Tree U8 =
+        Result.Err Tree U8 1;
+    Cons head rest => \ (end : U64) (depth : U8)
+        -> Result Tree U8 = ^ eqWord8 head.kind 15 {
         True => ^ eqWord8 depth 63 {
             True => Result.Err Tree U8 4;
             False => projectionTree rest end (wrapAdd8 depth 1);
@@ -1467,10 +1469,12 @@ scannerFault = \ (kind : U8) -> Option U8 =
     };
 Chain = &{ last : Token; rows : Entries; };
 :: DECISION(2027-01-01): Fold a text-key chain before merging its receiver into an application. Why: a merged application no longer retains the depth of its right operand. Rejected: treating each dot as a later ordinary token (it would project the application instead of the operand).
-projectionKeys = \ (fuel : Nat) (last : Token) (rows : Entries)
-    -> Result Chain U8 = ^ fuel {
-    Zero => Result.Err Chain U8 4;
-    S left => ^ token last.rest {
+projectionKeys = \ (fuel : Nat)
+    -> Token -> Entries -> Result Chain U8 = ^ fuel {
+    Zero => \ (last : Token) (rows : Entries) -> Result Chain U8 =
+        Result.Err Chain U8 4;
+    S left => \ (last : Token) (rows : Entries)
+        -> Result Chain U8 = ^ token last.rest {
         None => Result.Ok Chain U8 (&{ last = last; rows = rows; });
         Some dot => ^ eqWord8 dot.kind 46 {
             False => Result.Ok Chain U8 (&{ last = last; rows = rows; });
@@ -1572,10 +1576,11 @@ prepare = \ (t : Token) (s : State) -> Result Prepared U8 =
     };
     };
 };
-advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
-    -> Result Bytes Bytes = ^ fuel {
-    Zero => error 3;
-    S k => ^ token bytes {
+advance = \ (fuel : Nat)
+    -> Bytes -> State -> Result Bytes Bytes = ^ fuel {
+    Zero => \ (bytes : Bytes) (s : State) -> Result Bytes Bytes = error 3;
+    S k => \ (bytes : Bytes) (s : State)
+        -> Result Bytes Bytes = ^ token bytes {
         None => error 1;
         Some t => ^ ltWord8 247 t.kind {
             True => ^ ltWord8 253 t.kind {

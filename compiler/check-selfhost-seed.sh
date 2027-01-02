@@ -175,6 +175,115 @@ if ! grep -Fq 'source check: status 4, code 7' \
     printf '%s\n' 'wrong parser local binder row failed for another reason' >&2
     exit 1
 fi
+for boundary in octet error leaf projectionTree projectLeaf scannerFault \
+    prepareProjection advance; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser projection boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+sed -n '1,/^octet = /{
+    /^octet = /d
+    p
+}' book/src/examples/program-item-parse.sigmal | \
+    sed -e 's/= \.std\.core;/= .seed.core;/' \
+        -e 's/= \.machine;/= .seed.machine;/' \
+    > "$work/parser-prefix.sigmal"
+cat "$work/parser-prefix.sigmal" > "$work/parser-projections.sigmal"
+sed -n '/^projectionTree = /,/^projectLeaf = /{
+    /^projectLeaf = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-projections.sigmal"
+sed -n '/^scannerFault = /,/^prepareProjection = /{
+    /^prepareProjection = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-projections.sigmal"
+printf '%s\n' '&{ projectionTree = projectionTree; projectionKeys = projectionKeys; }' \
+    >> "$work/parser-projections.sigmal"
+"$work/source-caller" < "$work/parser-projections.sigmal" \
+    > "$work/parser-projections.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-projections.cbor" \
+    > "$work/parser-projections-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-projections.sigmal" \
+    > "$work/parser-projections-rust.cbor"
+cmp "$work/parser-projections-replayed.cbor" \
+    "$work/parser-projections-rust.cbor"
+sed 's/projectionTree rest end (wrapAdd8 depth 1)/projectionTree rest depth (wrapAdd8 depth 1)/' \
+    "$work/parser-projections.sigmal" \
+    > "$work/parser-projections-wrong.sigmal"
+if cmp -s "$work/parser-projections.sigmal" \
+    "$work/parser-projections-wrong.sigmal"; then
+    printf '%s\n' 'parser projection mutation missed its target' >&2
+    exit 1
+fi
+if "$work/source-caller" < "$work/parser-projections-wrong.sigmal" \
+    > /dev/null 2> "$work/parser-projections-wrong.err"; then
+    printf '%s\n' 'wrong parser projection argument was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'source check: status 4, code 7' \
+    "$work/parser-projections-wrong.err"; then
+    cat "$work/parser-projections-wrong.err" >&2
+    printf '%s\n' 'wrong parser projection argument failed for another reason' >&2
+    exit 1
+fi
+cat "$work/parser-prefix.sigmal" > "$work/parser-advance.sigmal"
+sed -n '/^error = /,/^leaf = /{
+    /^leaf = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-advance.sigmal"
+cat book/src/examples/selfhost-parser-advance-stubs.sigmal \
+    >> "$work/parser-advance.sigmal"
+sed -n '/^advance = /,/^\\ (input : Bytes)/{
+    /^\\ (input : Bytes)/d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-advance.sigmal"
+printf '%s\n' '&{ advance = advance; }' >> "$work/parser-advance.sigmal"
+"$work/source-caller" < "$work/parser-advance.sigmal" \
+    > "$work/parser-advance.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-advance.cbor" > "$work/parser-advance-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-advance.sigmal" > "$work/parser-advance-rust.cbor"
+cmp "$work/parser-advance-replayed.cbor" "$work/parser-advance-rust.cbor"
+sed 's/True => startMatch ready.state/True => startMatch s/' \
+    "$work/parser-advance.sigmal" > "$work/parser-advance-other-state.sigmal"
+if cmp -s "$work/parser-advance.sigmal" \
+    "$work/parser-advance-other-state.sigmal"; then
+    printf '%s\n' 'parser state argument mutation missed its target' >&2
+    exit 1
+fi
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-advance-other-state.sigmal" \
+    > "$work/parser-advance-other-state.cbor"
+if cmp -s "$work/parser-advance-other-state.cbor" \
+    "$work/parser-advance-rust.cbor"; then
+    printf '%s\n' 'parser advance stub hid a changed state argument' >&2
+    exit 1
+fi
+sed 's/Continue next => advance k ready.current.rest next;/Continue next => advance fuel ready.current.rest next;/' \
+    "$work/parser-advance.sigmal" > "$work/parser-advance-wrong.sigmal"
+if cmp -s "$work/parser-advance.sigmal" "$work/parser-advance-wrong.sigmal"; then
+    printf '%s\n' 'parser advance mutation missed its target' >&2
+    exit 1
+fi
+if "$work/source-caller" < "$work/parser-advance-wrong.sigmal" \
+    > /dev/null 2> "$work/parser-advance-wrong.err"; then
+    printf '%s\n' 'nondecreasing parser call was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'source check: status 4, code 8' \
+    "$work/parser-advance-wrong.err"; then
+    cat "$work/parser-advance-wrong.err" >&2
+    printf '%s\n' 'nondecreasing parser call failed for another reason' >&2
+    exit 1
+fi
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"
