@@ -319,6 +319,51 @@ printf '%s' '.p' | "$cli" prove --portable \
     > "$work/parser-ascription-rust.cbor"
 cmp "$work/parser-ascription-replayed.cbor" \
     "$work/parser-ascription-rust.cbor"
+for boundary in merge group Prepared advance; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser preparation boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+cat "$work/parser-prefix.sigmal" > "$work/parser-project-leaf.sigmal"
+sed -n '/^merge = /,/^group = /{
+    /^group = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-project-leaf.sigmal"
+sed -n '/^projectionTree = /,/^ascriptionContext = /{
+    /^ascriptionContext = /d
+    /^::/d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-project-leaf.sigmal"
+printf '%s\n' '&{ merge = merge; projectionTree = projectionTree; projectLeaf = projectLeaf; }' \
+    >> "$work/parser-project-leaf.sigmal"
+"$work/source-caller" < "$work/parser-project-leaf.sigmal" \
+    > "$work/parser-project-leaf.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-project-leaf.cbor" \
+    > "$work/parser-project-leaf-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-project-leaf.sigmal" \
+    > "$work/parser-project-leaf-rust.cbor"
+cmp "$work/parser-project-leaf-replayed.cbor" \
+    "$work/parser-project-leaf-rust.cbor"
+cat "$work/parser-prefix.sigmal" > "$work/parser-prepare.sigmal"
+sed -n '/^Prepared = /,/^advance = /{
+    /^advance = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-prepare.sigmal"
+printf '%s\n' 'prepare' >> "$work/parser-prepare.sigmal"
+"$work/source-caller" < "$work/parser-prepare.sigmal" \
+    > "$work/parser-prepare.cbor"
+printf '%s' '.p' | "$cli" check \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --portable "p=$work/parser-prepare.cbor"
+"$cli" check --check-steps 500000000 --check-nodes 10000000 \
+    --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-prepare.sigmal"
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"
