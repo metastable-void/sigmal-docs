@@ -111,6 +111,76 @@ static size_t write_def_ref(uint8_t *out, uint8_t slot) {
     return 4;
 }
 
+static int check_wide_definitions(void) {
+    static const uint8_t prefix[] = {
+        0x88, 0x6c, 's', 'i', 'g', 'm', 'a', 'l', '-', 'p',
+        'r', 'o', 'o', 'f', 2, 0x65, 'f', 'i', 'r', 's', 't',
+        0x80, 0x81, 0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+        0x63, 'N', 'a', 't', 0x99, 0x01, 0x2c
+    };
+    static const uint8_t definition[] = {
+        0x82, 0x82, 10, 0, 0x83, 0x13, 0x81, 0, 0
+    };
+    static const uint8_t sort_definition[] = {
+        0x82, 0x82, 2, 1, 0x82, 2, 0
+    };
+    static const uint8_t claim[] = {0x82, 10, 0};
+    uint8_t package[sizeof(prefix) + 300 * sizeof(definition) +
+                    sizeof(claim) + 5];
+    size_t at = 0;
+    memcpy(package + at, prefix, sizeof(prefix));
+    at += sizeof(prefix);
+    for (size_t i = 0; i < 300; ++i) {
+        const uint8_t *row = i == 43 || i == 256 ? sort_definition : definition;
+        size_t row_size = i == 43 || i == 256 ? sizeof(sort_definition)
+                                               : sizeof(definition);
+        memcpy(package + at, row, row_size);
+        at += row_size;
+    }
+    size_t claim_at = at;
+    memcpy(package + at, claim, sizeof(claim));
+    at += sizeof(claim);
+    size_t narrow = write_def_ref(package + at, 255);
+    if (replay_at_with_scratch(package, at + narrow, UINT32_MAX,
+                               tower_scratch, 4194304) != 257)
+        return 180;
+    const uint8_t wide[] = {0x82, 1, 0x19, 1, 0};
+    memcpy(package + at, wide, sizeof(wide));
+    package[claim_at + 1] = 2;
+    package[claim_at + 2] = 1;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 257)
+        return 181;
+    package[claim_at + 1] = 10;
+    package[claim_at + 2] = 0;
+    package[at + 4] = 43;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 257)
+        return 182;
+    package[at + 4] = 44;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 2)
+        return 185;
+    package[at + 3] = 4;
+    package[at + 4] = 0;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 2)
+        return 183;
+    package[at + 3] = 1;
+    package[at + 4] = 43;
+    package[sizeof(prefix) - 2] = 4;
+    package[sizeof(prefix) - 1] = 0;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 2)
+        return 186;
+    package[sizeof(prefix) - 2] = 4;
+    package[sizeof(prefix) - 1] = 1;
+    if (replay_at_with_scratch(package, at + sizeof(wide), UINT32_MAX,
+                               tower_scratch, 4194304) != 4)
+        return 184;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
                        strcmp(argv[1], "--stdin-bool") == 0 ||
@@ -1022,6 +1092,8 @@ int main(int argc, char **argv) {
         int result = replay(package, length);
         return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
     }
+    if (argc == 2 && strcmp(argv[1], "--wide") == 0)
+        return check_wide_definitions();
     if (argc != 1)
         return 76;
     static const struct {

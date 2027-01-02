@@ -540,7 +540,7 @@ validClosedField = \ (field : Term) (families : Families)
     Def _ => Bool.False; Sort _ => Bool.False;
     Pi _ => Bool.False; Lam _ => Bool.False; Let _ => Bool.False;
 };
-:: DECISION(2026-12-31): Var 255 marks a direct self field in a closed family row. Why: it is distinct from the source checker's Def 255 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
+:: DECISION(2027-01-02): Var 255 marks a direct self field in a closed family row. Why: it occupies a separate namespace from the source checker's Def 1024 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
 isSelfField = \ (field : Term) -> Bool = ^ field {
     Var i => sameNat i 255;
     Def _ => Bool.False; Sort _ => Bool.False;

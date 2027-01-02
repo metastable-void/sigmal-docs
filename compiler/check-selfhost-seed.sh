@@ -789,4 +789,157 @@ printf '%s' '.p' | "$cli" x86_64-ir itemParse program/1 --portable \
     compiler/tests/program-item-parse-caller.c \
     "$work/retained-parser-entry.o" -o "$work/retained-parser-entry-caller"
 "$work/retained-parser-entry-caller"
-printf '%s\n' 'self-hosting seed and parser entry gate passed'
+# DECISION(2027-01-02): Put an ordinary type alias in definition slot 255. Why: a field using that alias must not become the source self marker.
+printf '%s\n' '&{ Nat; } = .seed.core;' > "$work/wide-definitions.sigmal"
+i=0
+while [ "$i" -lt 253 ]; do
+    printf 'd%s = 0;\n' "$i" >> "$work/wide-definitions.sigmal"
+    i=$((i + 1))
+done
+cat >> "$work/wide-definitions.sigmal" <<'SIGMAL'
+D = Nat;
+E = #{ A(x : D); B; };
+value = E.A 7;
+tail0 = value;
+SIGMAL
+i=1
+while [ "$i" -lt 42 ]; do
+    prior=$((i - 1))
+    printf 'tail%s = tail%s;\n' "$i" "$prior" \
+        >> "$work/wide-definitions.sigmal"
+    i=$((i + 1))
+done
+printf '%s\n' 'tail41' >> "$work/wide-definitions.sigmal"
+"$work/retained-parser-caller" \
+    < "$work/wide-definitions.sigmal" \
+    > "$work/wide-definitions-raw.cbor" \
+    2> "$work/wide-definitions.err" || {
+    cat "$work/wide-definitions.err" >&2
+    printf '%s\n' 'wide retained definitions failed' >&2
+    exit 1
+}
+if ! grep -Fq 'retained checked 300 items' "$work/wide-definitions.err"; then
+    cat "$work/wide-definitions.err" >&2
+    printf '%s\n' 'wide retained item count changed' >&2
+    exit 1
+fi
+printf '%s' '.p' | "$cli" check --portable \
+    "p=$work/wide-definitions-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000
+sed '$d' "$work/wide-definitions.sigmal" \
+    > "$work/wide-definitions-conversion.sigmal"
+cat >> "$work/wide-definitions-conversion.sigmal" <<'SIGMAL'
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+proof : Same E checked value = Same.Refl E checked;
+proof
+SIGMAL
+proof_line=$(($(wc -l < "$work/wide-definitions-conversion.sigmal") - 1))
+"$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/wide-definitions-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/wide-definitions-conversion.sigmal"
+sed 's/value = E.A 7;/value = E.B;/' \
+    "$work/wide-definitions-conversion.sigmal" \
+    > "$work/wide-definitions-wrong.sigmal"
+if cmp -s "$work/wide-definitions-conversion.sigmal" \
+    "$work/wide-definitions-wrong.sigmal"; then
+    printf '%s\n' 'wide definition mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/wide-definitions-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/wide-definitions-wrong.sigmal" \
+    > /dev/null 2> "$work/wide-definitions-wrong.err"; then
+    printf '%s\n' 'wrong wide definition was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/wide-definitions-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/wide-definitions-wrong.err"; then
+    cat "$work/wide-definitions-wrong.err" >&2
+    printf '%s\n' 'wrong wide definition failed for another reason' >&2
+    exit 1
+fi
+# The old self marker also collided with a call to an earlier function at slot 255.
+printf '%s\n' '&{ Nat; } = .seed.core;' > "$work/wide-captured-call.sigmal"
+i=0
+while [ "$i" -lt 253 ]; do
+    printf 'd%s = 0;\n' "$i" >> "$work/wide-captured-call.sigmal"
+    i=$((i + 1))
+done
+cat >> "$work/wide-captured-call.sigmal" <<'SIGMAL'
+g = \ (x : Nat) -> Nat = 1;
+f = \ (n : Nat) -> Nat = ^ n { Zero => 0; S i => g i; };
+f 1
+SIGMAL
+"$work/retained-parser-caller" \
+    < "$work/wide-captured-call.sigmal" \
+    > "$work/wide-captured-call-raw.cbor" \
+    2> "$work/wide-captured-call.err" || {
+    cat "$work/wide-captured-call.err" >&2
+    printf '%s\n' 'captured slot 255 call failed' >&2
+    exit 1
+}
+if ! grep -Fq 'retained checked 257 items' "$work/wide-captured-call.err"; then
+    cat "$work/wide-captured-call.err" >&2
+    printf '%s\n' 'captured slot 255 item count changed' >&2
+    exit 1
+fi
+sed '$d' "$work/wide-captured-call.sigmal" \
+    > "$work/wide-captured-call-conversion.sigmal"
+cat >> "$work/wide-captured-call-conversion.sigmal" <<'SIGMAL'
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+proof : Same Nat checked 1 = Same.Refl Nat checked;
+proof
+SIGMAL
+"$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/wide-captured-call-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/wide-captured-call-conversion.sigmal"
+# Exercise both sides of the retained checker's maximum definition slot.
+printf '%s\n' '&{ Nat; } = .seed.core;' > "$work/wide-boundary.sigmal"
+i=0
+while [ "$i" -lt 1022 ]; do
+    printf 'd%s = 0;\n' "$i" >> "$work/wide-boundary.sigmal"
+    i=$((i + 1))
+done
+printf '%s\n' 'd1021' >> "$work/wide-boundary.sigmal"
+"$work/retained-parser-caller" \
+    < "$work/wide-boundary.sigmal" \
+    > "$work/wide-boundary-raw.cbor" \
+    2> "$work/wide-boundary.err" || {
+    cat "$work/wide-boundary.err" >&2
+    printf '%s\n' 'definition slot 1023 was rejected' >&2
+    exit 1
+}
+if ! grep -Fq 'retained checked 1024 items' "$work/wide-boundary.err"; then
+    cat "$work/wide-boundary.err" >&2
+    printf '%s\n' 'definition boundary item count changed' >&2
+    exit 1
+fi
+printf '%s' '.p' | "$cli" check --portable \
+    "p=$work/wide-boundary-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000
+sed '$d' "$work/wide-boundary.sigmal" \
+    > "$work/wide-overflow.sigmal"
+printf '%s\n' 'd1022 = 0;' 'd1022' >> "$work/wide-overflow.sigmal"
+if "$work/retained-parser-caller" \
+    < "$work/wide-overflow.sigmal" \
+    > /dev/null 2> "$work/wide-overflow.err"; then
+    printf '%s\n' 'definition slot 1024 was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'item 1023 status 4 code 2' "$work/wide-overflow.err"; then
+    cat "$work/wide-overflow.err" >&2
+    printf '%s\n' 'definition overflow failed for another reason' >&2
+    exit 1
+fi
+printf '%s\n' 'self-hosting seed, parser entry, and wide definitions gate passed'

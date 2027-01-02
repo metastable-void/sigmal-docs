@@ -200,9 +200,13 @@ nameEntries = \ (given : resolver.Bindings) -> Result Bytes U8 = ^ given {
         };
     };
 };
+:: shortcut: the checkpoint frame carries one-byte counts; widen that frame
+:: before serializing a selection with 256 definitions.
 selectionCheckpoint = \ (cursor : U64) (introduced : resolver.Bindings)
     (prior : checker.Check) (checked : checker.Check) (fuel : Nat)
-    -> Result Bytes Bytes = ^ kernel.sameNat (nameCount introduced)
+    -> Result Bytes Bytes = ^ ltWord64 checked.count 256 {
+    False => bad 2;
+    True => ^ kernel.sameNat (nameCount introduced)
     (.std.low.convert.u64.nat (wrapSub64 checked.count prior.count)) {
     False => bad 8;
     True => ^ checker.smallNat (nameCount introduced) 0 {
@@ -229,6 +233,7 @@ selectionCheckpoint = \ (cursor : U64) (introduced : resolver.Bindings)
             };
         };
     };
+};
 };
 checkpoint = \ (cursor : U64) (nameFirst : U64) (nameEnd : U64)
     (source : Bytes) (priorFamilies : kernel.Families)

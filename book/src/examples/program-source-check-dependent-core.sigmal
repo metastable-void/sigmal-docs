@@ -53,7 +53,9 @@
 :: the full elaborator must substitute the current constructor there.
 :: shortcut: Successor and the writer's Nat and Unit type forms use family
 :: slots 0 and 1; supply those profiles first until the writer accepts a slot map.
-:: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
+:: Unsupported syntax or encodings return code 2.
+:: shortcut: at most 1024 definitions, including the imported root; raise
+:: selfSlot and the proof reader's bound together for larger units.
 :: Codes 7 and 8 mean ill-typed and malformed rows, respectively.
 :: shortcut: indirect self field types can return code 8 instead of 2.
 :: shortcut: self-field scans do not charge work; include them in the
@@ -66,7 +68,8 @@
 :: preserve their correspondence with the pinned source revision.
 :: shortcut: encoding, recursor-spine discovery, and parent-capture scans
 :: do not spend the shared work allowance; encoding has a separate depth
-:: bound and each Nat index/level fold stops at 255. Charge these scans
+:: bound and most Nat index/level folds stop at 255. Definition indices
+:: stop at 1023. Charge these scans
 :: in the full resource contract.
 Bytes = List U8;
 nil = List.Nil U8;
@@ -146,14 +149,18 @@ mapKernel = \ (code : U8) -> U8 = ^ eqWord8 code 1 {
         False => ^ eqWord8 code 4 { True => 2; False => code; };
     };
 };
-smallNat = \ (value : Nat) (total : U64) -> Result U64 U8 =
+:: DECISION(2027-01-02): Keep the definition self marker above every checked slot. Why: slot 255 is an ordinary definition once a resolver unit is large enough. Rejected: widening the old 255 limit alone (it would mistake that definition for self).
+selfSlot : U64 = 1024;
+boundedNat = \ (limit : U64) (value : Nat) (total : U64)
+    -> Result U64 U8 =
     ^ value {
     Zero => Result.Ok U64 U8 total;
-    S prior => ^ ltWord64 total 255 {
+    S prior => ^ ltWord64 total limit {
         False => Result.Err U64 U8 2;
-        True => smallNat prior (wrapAdd64 total 1);
+        True => boundedNat limit prior (wrapAdd64 total 1);
     };
 };
+smallNat = boundedNat 255;
 wordSlot = \ (width : U8) (families : kernel.Families)
     (slot : Nat) -> Option Nat =
     ^ families {
@@ -561,7 +568,7 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
         Ok value => Result.Ok Bytes U8
             (simple.append (simple.termVar value) tail);
     };
-    Def index => ^ smallNat index 0 {
+    Def index => ^ boundedNat (wrapSub64 selfSlot 1) index 0 {
         Err code => Result.Err Bytes U8 code;
         Ok value => Result.Ok Bytes U8
             (simple.append (simple.termDef value) tail);
@@ -1029,8 +1036,8 @@ takeKey = \ (n : Nat) (source : Bytes) -> Option Bytes = ^ n {
 };
 PendingParts = &{ keys : List Bytes; fields : List (List Term); };
 selfHead = \ (term : Term) -> Bool = ^ term {
-    :: DECISION(2026-12-31): Def 255 marks a source self reference. Why: checked definitions stop before slot 255; a direct family field becomes the kernel's Var 255 marker, while a recursive call becomes an eliminator hypothesis. Rejected: passing Def 255 into checked family rows (it overlaps function self references).
-    Def index => kernel.sameNat index 255;
+    :: DECISION(2027-01-02): Def 1024 marks a source self reference. Why: checked definitions occupy slots 0 through 1023; a direct family field becomes the kernel's separate Var 255 marker, while a recursive call becomes an eliminator hypothesis. Rejected: Def 255 (it now names an ordinary definition).
+    Def index => kernel.sameNat index (.std.low.convert.u64.nat selfSlot);
     Var _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
     Atom _ => Bool.False;
@@ -1527,7 +1534,7 @@ localBound = \ (b : Bound) -> Bool = ^ b.slot {
 };
 activeBound = \ (b : Bound) -> Bool = ^ b.slot {
     None => Bool.False;
-    Some slot => eqWord64 slot 255;
+    Some slot => eqWord64 slot selfSlot;
 };
 topActive = \ (bounds : Bounds) -> Bool = ^ bounds {
     Nil => Bool.False;
@@ -3920,7 +3927,7 @@ openDefinition = \ (s : Check) (t : Row) -> Result Check U8 =
                     False => Result.Err Check U8 8;
                     True => Result.Ok Check U8 (replace s s.stack s.context
                         (List.Cons Bound (&{
-                            first = t.first; slot = Option.Some U64 255;
+                            first = t.first; slot = Option.Some U64 selfSlot;
                             hidden = Bool.False;
                         }) s.bounds) s.work);
                 };
@@ -3933,7 +3940,7 @@ previousBounds = \ (first : U64) (bounds : Bounds)
     Nil => Option.Some Bounds bounds;
     Cons top rest => ^ top.slot {
         None => Option.None Bounds;
-        Some slot => ^ eqWord64 slot 255 {
+        Some slot => ^ eqWord64 slot selfSlot {
             False => Option.Some Bounds bounds;
             True => ^ eqWord64 first top.first {
                 False => Option.None Bounds;
@@ -3947,7 +3954,7 @@ defineValue = \ (s : Check) (t : Row) (value : Node)
     None => Result.Err Check U8 8;
     Some earlier => ^ laterKey t.first earlier {
         False => Result.Err Check U8 8;
-        True => ^ ltWord64 s.count 255 {
+        True => ^ ltWord64 s.count selfSlot {
             False => Result.Err Check U8 2;
             True => ^ claimOf s value.term value.claim {
                 Err code => Result.Err Check U8 (mapKernel code);

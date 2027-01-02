@@ -211,10 +211,13 @@ readHeadWord = \ (major : U8) (input : Bytes)
         }
     };
 };
-readHead = \ (major : U8) (input : Bytes)
+:: DECISION(2027-01-02): Widen only definition counts and Def indices. Why: other heads keep their existing 255 limit, including caller goal frames. Rejected: widening readHead globally (it would accept larger frames without a resource contract).
+:: shortcut: at most 1024 definitions and Def indices through 1023; raise
+:: these bounds with the source checker's self marker for larger units.
+readHeadWithin = \ (bound : U64) (major : U8) (input : Bytes)
     -> Result (Parsed Nat) U8 = ^ readHeadWord major input {
     Err code => Result.Err (Parsed Nat) U8 code;
-    Ok number => ^ ltWord64 number.value 256 {
+    Ok number => ^ ltWord64 number.value bound {
         False => Result.Err (Parsed Nat) U8 4;
         True => Result.Ok (Parsed Nat) U8 (&{
             value = .std.low.convert.u32.nat (lowWord number.value);
@@ -222,6 +225,7 @@ readHead = \ (major : U8) (input : Bytes)
         });
     };
 };
+readHead = readHeadWithin 256;
 takeBytes = \ (count : Nat) -> Bytes
     -> Result (Parsed Bytes) U8 = ^ count {
     Zero => \ (input : Bytes) -> Result (Parsed Bytes) U8 =
@@ -1074,7 +1078,9 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
             Ok form => ^ ltNat form.value 3 {
                 True => ^ sameNat outer.value 2 {
                     False => Result.Err (Parsed Term) U8 2;
-                    True => ^ readHead 0 form.rest {
+            True => ^ readHeadWithin
+                (^ sameNat form.value 1 { True => 1025; False => 256; })
+                0 form.rest {
                         Err code => Result.Err (Parsed Term) U8 code;
                         Ok number => ^ sameNat form.value 0 {
                             True => ^ ltNat number.value locals {
@@ -1651,7 +1657,7 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
                     Ok families => ^ readPackageFamilies fuel version
                         families.value families.rest {
                         Err code => error code;
-                        Ok table => ^ readHead 0x80 table.rest {
+                        Ok table => ^ readHeadWithin 1025 0x80 table.rest {
                             Err code => error code;
                             Ok listed => ^ readDefinitions listed.value
                                 fuel (&{ before = before;

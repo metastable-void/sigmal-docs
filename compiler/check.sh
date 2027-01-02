@@ -1167,6 +1167,7 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$work/dependent-proof-caller" --wide
         "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
             < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
             > "$work/closed-record-enum.cbor"
