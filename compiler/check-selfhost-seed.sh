@@ -36,6 +36,107 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
+# DECISION(2027-01-02): Check the resolver's actual definition prefix with the Sigmal frontend. Why: constant scanner and parser stubs would hide resolver behavior.
+for boundary in Bytes sourceLength; do
+    if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
+        printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+cat > "$work/resolver-prefix.sigmal" <<'SIGMAL'
+&{ List; Nat; Option; Result; } = .seed.core;
+&{ U8; U64; bitOr64; lowByte; lowWord;
+   shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
+    .seed.machine;
+SIGMAL
+sed -n '/^Bytes =/,/^sourceLength =/{ /^sourceLength =/d; p; }' \
+    book/src/examples/program-unit-resolve-core.sigmal \
+    >> "$work/resolver-prefix.sigmal"
+printf '%s\n' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; }' \
+    >> "$work/resolver-prefix.sigmal"
+"$work/source-caller" < "$work/resolver-prefix.sigmal" \
+    > "$work/resolver-prefix.cbor"
+sed '$d' "$work/resolver-prefix.sigmal" \
+    > "$work/resolver-prefix-proof.sigmal"
+cat >> "$work/resolver-prefix-proof.sigmal" <<'SIGMAL'
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+one = cons 1 (cons 3 nil);
+two = cons 2 (cons 4 nil);
+tail = cons 5 nil;
+parts = chunk one (chunk two noChunks);
+appendProof : Same Bytes (checked.append one two)
+    (cons 1 (cons 3 (cons 2 (cons 4 nil)))) =
+    Same.Refl Bytes (cons 1 (cons 3 (cons 2 (cons 4 nil))));
+flattenProof : Same Bytes (checked.flatten parts tail)
+    (cons 2 (cons 4 (cons 1 (cons 3 (cons 5 nil))))) =
+    Same.Refl Bytes (cons 2 (cons 4 (cons 1 (cons 3 (cons 5 nil)))));
+startWord = 0x1020304050607080 : U64;
+endWord = 0x8070605040302010 : U64;
+sample = &{ kind = 7 : U8; first = startWord; end = endWord; };
+other = &{ kind = 8 : U8; first = endWord; end = startWord; };
+encodeStepProof : Same Bytes
+    (checked.encode (row sample (row other empty)) tail)
+    (record 7 startWord endWord (checked.encode (row other empty) tail)) =
+    Same.Refl Bytes
+        (record 7 startWord endWord (checked.encode (row other empty) tail));
+encodeLeafProof : Same Bytes (checked.encode (row other empty) tail)
+    (record 8 endWord startWord tail) =
+    Same.Refl Bytes (record 8 endWord startWord tail);
+read64Proof : Same (Nat -> U64 -> U64 -> Bytes -> Option Word)
+    checked.read64 read64 =
+    Same.Refl (Nat -> U64 -> U64 -> Bytes -> Option Word) read64;
+tokenProof : Same (Bytes -> Option Token) checked.token token =
+    Same.Refl (Bytes -> Option Token) token;
+reverseProof : Same (Rows -> Rows -> Rows) checked.reverse reverse =
+    Same.Refl (Rows -> Rows -> Rows) reverse;
+errorProof : Same (U8 -> Result Bytes Bytes) checked.error error =
+    Same.Refl (U8 -> Result Bytes Bytes) error;
+octetProof : Same (U64 -> U64 -> U8) checked.octet octet =
+    Same.Refl (U64 -> U64 -> U8) octet;
+u64Proof : Same (U64 -> Bytes -> Bytes) checked.u64 u64 =
+    Same.Refl (U64 -> Bytes -> Bytes) u64;
+recordProof : Same (U8 -> U64 -> U64 -> Bytes -> Bytes)
+    checked.record record =
+    Same.Refl (U8 -> U64 -> U64 -> Bytes -> Bytes) record;
+encodeStepProof
+SIGMAL
+"$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/resolver-prefix.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-prefix-proof.sigmal"
+sed 's/flatten rest (append part tail)/flatten rest tail/' \
+    "$work/resolver-prefix.sigmal" \
+    > "$work/resolver-prefix-wrong.sigmal"
+if cmp -s "$work/resolver-prefix.sigmal" \
+    "$work/resolver-prefix-wrong.sigmal"; then
+    printf '%s\n' 'resolver prefix mutation missed its target' >&2
+    exit 1
+fi
+"$work/source-caller" < "$work/resolver-prefix-wrong.sigmal" \
+    > "$work/resolver-prefix-wrong.cbor"
+if "$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/resolver-prefix-wrong.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-prefix-proof.sigmal" \
+    > /dev/null 2> "$work/resolver-prefix-wrong.err"; then
+    printf '%s\n' 'wrong resolver prefix was accepted' >&2
+    exit 1
+fi
+proof_line=$(grep -n '^flattenProof :' \
+    "$work/resolver-prefix-proof.sigmal" | cut -d: -f1)
+proof_line=$((proof_line + 2))
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/resolver-prefix-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/resolver-prefix-wrong.err"; then
+    cat "$work/resolver-prefix-wrong.err" >&2
+    printf '%s\n' 'wrong resolver prefix failed for another reason' >&2
+    exit 1
+fi
 "$work/source-caller" \
     < book/src/examples/selfhost-prefixed-numerals-root-source.sigmal \
     > "$work/prefixed-numerals.cbor"
