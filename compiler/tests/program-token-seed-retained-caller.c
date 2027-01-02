@@ -8,8 +8,17 @@ extern int scanOutline(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
 extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
                         size_t *, uint64_t *, size_t);
-enum { SOURCE_CAP = 65536, CHUNK = 32, OUTLINE_WORDS = 131072,
-       CHECK_WORDS = 67108864 };
+#ifdef SIGMAL_PARSER_PREFIX
+#define SIGMAL_SOURCE_CAP 262144
+#define SIGMAL_CHECK_WORDS 134217728
+#define SIGMAL_ALLOWANCE_BYTE 64
+#else
+#define SIGMAL_SOURCE_CAP 65536
+#define SIGMAL_CHECK_WORDS 67108864
+#define SIGMAL_ALLOWANCE_BYTE 4
+#endif
+enum { SOURCE_CAP = SIGMAL_SOURCE_CAP, CHUNK = 32, OUTLINE_WORDS = 131072,
+       CHECK_WORDS = SIGMAL_CHECK_WORDS };
 static uint8_t source[SOURCE_CAP], expected[SOURCE_CAP], answer[SOURCE_CAP],
     frame[SOURCE_CAP + 1];
 static uint64_t outline_scratch[OUTLINE_WORDS],
@@ -70,9 +79,15 @@ static int outline_step(uint8_t state[37], uint8_t tag,
         cursor = end;
         if (kind == 5) {
             *saw_final = 1;
+#ifdef SIGMAL_PARSER_PREFIX
+            if (end != source_size || reply_size == 0 || expected_size == 0 ||
+                fwrite(answer, 1, reply_size, stdout) != reply_size)
+                return 4;
+#else
             if (end != source_size || reply_size != expected_size ||
                 memcmp(answer, expected, reply_size))
                 return 4;
+#endif
         } else if (reply_size) {
             return 5;
         }
@@ -91,7 +106,7 @@ int main(int argc, char **argv) {
                  read_all(proof, expected, &expected_size);
     if (fclose(proof) || failed)
         return 12;
-    const uint8_t begin[] = {3, 0, 0, 4, 0};
+    const uint8_t begin[] = {3, 0, 0, SIGMAL_ALLOWANCE_BYTE, 0};
     size_t reply_size = 0;
     check_scratch[CHECK_WORDS] = guard;
     if (retainedItem(0, begin, sizeof begin, answer, sizeof answer,

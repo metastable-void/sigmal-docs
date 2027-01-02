@@ -603,4 +603,43 @@ fi
     printf '%s\n' 'retained full-seed proof check failed' >&2
     exit 1
 }
-printf '%s\n' 'full token seed source gate passed'
+if ! grep -q '^nextRecord = ' book/src/examples/program-item-parse.sigmal ||
+   ! grep -q '^enumPhaseStep = ' book/src/examples/program-item-parse.sigmal; then
+    printf '%s\n' 'parser prefix boundary is missing' >&2
+    exit 1
+fi
+sed -e '/^nextRecord =/,$d' \
+    -e 's/\.std\.core/.seed.core/g' \
+    -e 's/\.machine/.seed.machine/g' \
+    book/src/examples/program-item-parse.sigmal \
+    > "$work/retained-parser.sigmal"
+# DECISION(2027-01-02): Export otherwise unused parser definitions. Why: re-exporting only enumPhaseStep could hide a well-typed miselaboration.
+cat >> "$work/retained-parser.sigmal" <<'SIGMAL'
+&{ read64 = read64; token = token; octet = octet; u64 = u64;
+    record = record; encode = encode; error = error;
+    leafKind = leafKind; group = group; withPhase = withPhase;
+    matchStep = matchStep; nextMatch = nextMatch; hasCloser = hasCloser;
+    closeOuter = closeOuter; closeAscription = closeAscription;
+    closeBodies = closeBodies; badMatchToken = badMatchToken;
+    finishMatchBody = finishMatchBody; enumPhaseStep = enumPhaseStep; }
+SIGMAL
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/retained-parser.sigmal" > "$work/retained-parser-rust.cbor"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    -DSIGMAL_PARSER_PREFIX \
+    compiler/tests/program-token-seed-retained-caller.c \
+    "$work/outline.o" "$work/retained.o" \
+    -o "$work/retained-parser-caller"
+"$work/retained-parser-caller" "$work/retained-parser-rust.cbor" \
+    < "$work/retained-parser.sigmal" \
+    > "$work/retained-parser-raw.cbor" || {
+    printf '%s\n' 'retained parser prefix proof check failed' >&2
+    exit 1
+}
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/retained-parser-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    > "$work/retained-parser-reexport.cbor"
+cmp "$work/retained-parser-reexport.cbor" "$work/retained-parser-rust.cbor"
+printf '%s\n' 'self-hosting seed and parser prefix gate passed'

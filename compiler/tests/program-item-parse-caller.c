@@ -321,6 +321,12 @@ int check_item_parse(void) {
         return 26;
 
     token(input, 1, 0, 1);
+    token(input + 17, 5, 1, 1);
+    token(input + 34, 5, 1, 1);
+    if (run(input, 3, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 216;
+
+    token(input, 1, 0, 1);
     token(input + 17, 128, 2, 4);
     token(input + 34, 1, 5, 6);
     token(input + 51, 128, 7, 9);

@@ -884,12 +884,12 @@ blockPhaseStep = \ (s : State) (t : Token) (info : BlockFrame)
                         Some next => ^ eqWord8 next.kind 61 {
                             False => Option.None Step;
                             True => ^ s.arrows {
-                                Cons _ _ => Option.Some Step (Step.Failure 1);
                                 Nil => blockState s rest info
                                     (BlockStage.Equal (&{
                                         first = t.first; end = t.end;
                                     })) info.binders info.count info.deepest
                                     (Option.None Tree) s.rows t.end;
+                                Cons _ _ => Option.Some Step (Step.Failure 1);
                             };
                         };
                     };
@@ -1260,12 +1260,10 @@ startAscription = \ (s : State) (t : Token) -> Step = {
 };
 ordinaryCore = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
     True => ^ t.rest {
-        Cons _ _ => Step.Failure 1;
         Nil => ^ closeBodies s.frames s.current s.arrows
             s.rows s.depth s.previous Bool.False {
             Err code => Step.Failure code;
             Ok closed => ^ closed.frames {
-                Cons _ _ => Step.Failure 1;
                 Nil => ^ closed.current {
                     None => Step.Failure 1;
                     Some tree => ^ finishArrows closed.arrows tree
@@ -1274,8 +1272,10 @@ ordinaryCore = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                         Ok done => Step.Complete (encode done.rows nil);
                     };
                 };
+                Cons _ _ => Step.Failure 1;
             };
         };
+        Cons _ _ => Step.Failure 1;
     };
     False => ^ eqWord8 t.kind 40 {
         True => ^ eqWord8 s.depth 63 {
