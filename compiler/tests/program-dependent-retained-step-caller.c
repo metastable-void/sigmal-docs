@@ -39,9 +39,27 @@ static int feed(uint32_t resume, uint8_t tag, const char *text, size_t cap,
                         scratch, SCRATCH_WORDS);
 }
 
+static int finish_and_link(const char *key, const char *source, size_t cap,
+                           size_t *size) {
+    uint8_t frame[512] = {5};
+    size_t key_size = strlen(key), source_size = strlen(source);
+    if (key_size > 255 || key_size + source_size + 2 > sizeof frame)
+        return -1;
+    frame[1] = (uint8_t)key_size;
+    memcpy(frame + 2, key, key_size);
+    memcpy(frame + 2 + key_size, source, source_size);
+    return retainedItem(1, frame, 2 + key_size + source_size,
+                        output, cap, size, scratch, SCRATCH_WORDS);
+}
+
 int main(void) {
     size_t size = 0, expected_size = 0;
     const uint8_t begin[] = {3, 0, 0, 4, 0};
+    const uint8_t premature[] = {5, 1, 'x'};
+    if (retainedItem(0, premature, sizeof premature, output,
+                     sizeof output, &size, scratch, SCRATCH_WORDS) != 4 ||
+        size != 1 || output[0] != 8)
+        return 39;
     if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
                      scratch, SCRATCH_WORDS) != 0 || size != 0)
         return 1;
@@ -121,6 +139,9 @@ int main(void) {
     }
     if (feed(1, 0, first_value, sizeof output, &size) != 0)
         return 28;
+    if (finish_and_link("wrong", "", sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 8)
+        return 40;
     committed = scratch[5];
     old_state = scratch[6];
     if (feed(1, 4, "", sizeof output, &size) != 4 || size != 1 ||
@@ -218,8 +239,66 @@ int main(void) {
                         &expected_size, root_scratch, ROOT_WORDS) != 0 ||
         size != expected_size || memcmp(output, expected, size) != 0)
         return 33;
+    uint8_t third_proof[65536];
+    size_t third_size = size;
+    memcpy(third_proof, output, size);
     too_long[255] = 0;
     if (feed(1, 4, too_long, sizeof output, &size) != 0 || size != 0)
         return 35;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        feed(1, 1, private_item, sizeof output, &size) != 0)
+        return 36;
+    committed = scratch[5];
+    old_state = scratch[6];
+    const uint8_t short_key[] = {5, 9, 't'};
+    if (retainedItem(1, short_key, sizeof short_key, output,
+                     sizeof output, &size, scratch, SCRATCH_WORDS) != 4 ||
+        size != 1 || output[0] != 253)
+        return 41;
+    if (feed(1, 5, "", sizeof output, &size) != 4 || size != 1 ||
+        output[0] != 253 ||
+        finish_and_link("", first_value, sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 253 ||
+        finish_and_link("tokenSeed", "\nprivate private",
+                        sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 7 ||
+        finish_and_link("seed", first_value, sizeof output, &size) != 4 ||
+        size != 1 || output[0] != 6 ||
+        scratch[5] != committed || scratch[6] != old_state)
+        return 37;
+    if (finish_and_link("tokenSeed", first_value, 0, &size) != 0 ||
+        size != 0 ||
+        feed(1, 1, second_item, sizeof output, &size) != 0 ||
+        feed(1, 1, projected_item, sizeof output, &size) != 0 ||
+        feed(1, 1, second_private, sizeof output, &size) != 0 ||
+        feed(1, 0, second_value, sizeof output, &size) != 0 ||
+        size != linked_size || memcmp(output, linked_proof, size) != 0)
+        return 38;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0 ||
+        feed(1, 1, private_item, sizeof output, &size) != 0 ||
+        finish_and_link("tokenSeed", first_value, sizeof output, &size) != 0 ||
+        feed(1, 1, second_item, sizeof output, &size) != 0 ||
+        feed(1, 1, projected_item, sizeof output, &size) != 0 ||
+        feed(1, 1, second_private, sizeof output, &size) != 0 ||
+        finish_and_link("second", second_value, sizeof output, &size) != 0 ||
+        feed(1, 1, third_left, sizeof output, &size) != 0 ||
+        feed(1, 1, third_right, sizeof output, &size) != 0 ||
+        feed(1, 0, third_value, sizeof output, &size) != 0 ||
+        size != third_size || memcmp(output, third_proof, size) != 0)
+        return 42;
+    if (retainedItem(0, begin, sizeof begin, output, sizeof output, &size,
+                     scratch, SCRATCH_WORDS) != 0 ||
+        feed(1, 1, first_unit, sizeof output, &size) != 0)
+        return 43;
+    int empty_status = finish_and_link("empty", "", sizeof output, &size);
+    if (empty_status != 0 || size != 0) {
+        fprintf(stderr, "empty link: status %d, size %zu, code %u\n",
+                empty_status, size, size ? output[0] : 0);
+        return 44;
+    }
     return 0;
 }

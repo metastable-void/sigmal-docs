@@ -15,7 +15,9 @@ rootValue = .sourceRootValue;
 :: previous state, so the same window can be corrected.
 :: The first frame is tag 3 and a little-endian U32 checking allowance.
 :: Item and confirmed-EOF frames use tags 1 and 0; tag 4 followed by a
-:: nonempty key links the finished unit and starts the next. Tag 2 reports a failed
+:: nonempty key links the finished unit and starts the next. Tag 5 carries a
+:: one-byte key length, the key, and the final source window; it checks and
+:: links that unit without emitting an intermediate proof. Tag 2 reports a failed
 :: read with code 251. Code 8 includes protocol misuse. The resolver's
 :: allowance restarts per item, while checked work accumulates across items.
 :: shortcut: this fixture starts with a fixed seed root; general imported
@@ -61,6 +63,19 @@ linkCount = \ (linked : Links) -> U64 = ^ linked {
     Nil => 0 : U64;
     Cons _ rest => wrapAdd64 1 (linkCount rest);
 };
+Split = &{ key : Bytes; rest : Bytes; };
+splitKey = \ (n : Nat) (input : Bytes) -> Option Split = ^ n {
+    Zero => Option.Some Split (&{ key = nil; rest = input; });
+    S prior => ^ input {
+        Nil => Option.None Split;
+        Cons first rest => ^ splitKey prior rest {
+            None => Option.None Split;
+            Some split => Option.Some Split (&{
+                key = cons first split.key; rest = split.rest;
+            });
+        };
+    };
+};
 Word = &{ value : U64; rest : Bytes; };
 read32 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
     -> Option Word = ^ n {
@@ -94,7 +109,35 @@ begin = \ (state : State) (input : Bytes) -> Frame = ^ state.checked {
         };
     };
 };
-run = \ (atEof : Bool) (state : State) (window : Bytes) -> Frame =
+link = \ (state : State) (prior : checker.Check) (name : Bytes)
+    -> Frame = ^ ltWord64 (linkCount state.linked) 256 {
+    False => bad state 2;
+    True => {
+        candidate = List.Cons Link (&{
+            key = &{ text = name; size = checker.sourceLength name; };
+            :: linkUnit appends this result at prior.count.
+            slot = prior.count;
+        }) state.linked;
+        fault = resolver.externalFault (keys candidate) Bool.False;
+        ^ eqWord8 fault 0 {
+            False => bad state fault;
+            True => ^ checker.linkUnit prior {
+                Err code => bad state code;
+                Ok linked => &{
+                    state = &{
+                        checked = Option.Some checker.Check linked;
+                        names = resolver.noBindings; cursor = 0 : U64;
+                        allowance = state.allowance; done = Bool.False;
+                        linked = candidate;
+                    };
+                    output = Result.Ok Bytes Bytes nil;
+                };
+            };
+        }
+    };
+};
+run = \ (atEof : Bool) (linkKey : Option Bytes) (state : State)
+    (window : Bytes) -> Frame =
     ^ state.checked {
     None => bad state 8;
     Some prior => ^ resolver.oneMany atEof state.cursor window state.names
@@ -137,20 +180,23 @@ run = \ (atEof : Bool) (state : State) (window : Bytes) -> Frame =
                             };
                             output = Result.Ok Bytes Bytes nil;
                         };
-                        True => ^ checker.finish checked {
-                            Err code => &{ state = state;
-                                output = Result.Err Bytes Bytes code; };
-                            Ok proof => &{
-                                state = &{
-                                    checked = Option.Some checker.Check
-                                        checked;
-                                    names = state.names;
-                                    cursor = item.end;
-                                    allowance = state.allowance;
-                                    done = Bool.True;
-                                    linked = state.linked;
+                        True => ^ linkKey {
+                            Some name => link state checked name;
+                            None => ^ checker.finish checked {
+                                Err code => &{ state = state;
+                                    output = Result.Err Bytes Bytes code; };
+                                Ok proof => &{
+                                    state = &{
+                                        checked = Option.Some checker.Check
+                                            checked;
+                                        names = state.names;
+                                        cursor = item.end;
+                                        allowance = state.allowance;
+                                        done = Bool.True;
+                                        linked = state.linked;
+                                    };
+                                    output = Result.Ok Bytes Bytes proof;
                                 };
-                                output = Result.Ok Bytes Bytes proof;
                             };
                         };
                     };
@@ -168,37 +214,7 @@ nextUnit = \ (state : State) (input : Bytes) -> Frame =
             False => bad state 8;
             True => ^ state.checked {
                 None => bad state 8;
-                Some prior => ^ ltWord64 (linkCount state.linked) 256 {
-                    False => bad state 2;
-                    True => {
-                        candidate = List.Cons Link (&{
-                            key = &{ text = name;
-                                size = checker.sourceLength name; };
-                            :: linkUnit appends this result at prior.count.
-                            slot = prior.count;
-                        }) state.linked;
-                        fault = resolver.externalFault
-                            (keys candidate) Bool.False;
-                        ^ eqWord8 fault 0 {
-                            False => bad state fault;
-                            True => ^ checker.linkUnit prior {
-                                Err code => bad state code;
-                                Ok linked => &{
-                                    state = &{
-                                        checked = Option.Some checker.Check
-                                            linked;
-                                        names = resolver.noBindings;
-                                        cursor = 0 : U64;
-                                        allowance = state.allowance;
-                                        done = Bool.False;
-                                        linked = candidate;
-                                    };
-                                    output = Result.Ok Bytes Bytes nil;
-                                };
-                            };
-                        }
-                    };
-                };
+                Some prior => link state prior name;
             };
         };
 };
@@ -211,12 +227,26 @@ step = \ (state : State) (input : Bytes) -> Frame = ^ state.done {
             False => ^ eqWord8 tag 2 {
                 True => bad state 251;
                 False => ^ eqWord8 tag 1 {
-                    True => run Bool.False state window;
+                    True => run Bool.False (Option.None Bytes) state window;
                     False => ^ eqWord8 tag 0 {
-                        True => run Bool.True state window;
-                        False => ^ eqWord8 tag 4 {
-                            True => bad state 8;
-                            False => bad state 253;
+                        True => run Bool.True (Option.None Bytes)
+                            state window;
+                        False => ^ eqWord8 tag 5 {
+                            True => ^ window {
+                                Nil => bad state 253;
+                                Cons count rest => ^ splitKey
+                                    (.std.low.convert.u64.nat
+                                        (widenWord (widen count))) rest {
+                                    None => bad state 253;
+                                    Some split => run Bool.True
+                                        (Option.Some Bytes split.key)
+                                        state split.rest;
+                                };
+                            };
+                            False => ^ eqWord8 tag 4 {
+                                True => bad state 8;
+                                False => bad state 253;
+                            };
                         };
                     };
                 };

@@ -5486,7 +5486,7 @@ finish = \ (s : Check) -> Result Bytes Bytes = ^ finalNode s {
     Err code => error code;
     Ok value => finishValue s value.term value.claim;
 };
-:: DECISION(2027-01-02): Link a finished unit only when the next unit starts. Why: a valid unit may finish with slot 1023 occupied. Rejected: appending at EOF (it would reject that unit).
+:: DECISION(2027-01-03): Append a final value only when the caller explicitly links it. Why: proof-only EOF must work with slot 1023 occupied. Rejected: implicit append at every EOF (it would reject a valid final unit).
 linkUnit = \ (s : Check) -> Result Check U8 = ^ finalNode s {
     Err code => Result.Err Check U8 code;
     Ok value => ^ defineValue

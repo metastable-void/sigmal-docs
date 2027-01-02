@@ -23,7 +23,7 @@ extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
 #endif
 enum { SOURCE_CAP = SIGMAL_SOURCE_CAP, CHUNK = 32, OUTLINE_WORDS = 131072,
        CHECK_WORDS = SIGMAL_CHECK_WORDS };
-static uint8_t source[SOURCE_CAP], answer[SOURCE_CAP], frame[SOURCE_CAP + 1];
+static uint8_t source[SOURCE_CAP], answer[SOURCE_CAP], frame[SOURCE_CAP + 11];
 #ifndef SIGMAL_PARSER_PREFIX
 static uint8_t expected[SOURCE_CAP];
 #endif
@@ -48,7 +48,7 @@ static int read_all(FILE *file, uint8_t *bytes, size_t *size) {
 static int outline_step(uint8_t state[37], uint8_t tag,
                         const uint8_t *part, size_t part_size,
                         size_t source_size, size_t expected_size,
-                        int *saw_final) {
+                        const char *link_key, int *saw_final) {
     uint8_t input[38 + CHUNK], output[4096];
     memcpy(input, state, 37);
     input[37] = tag;
@@ -68,17 +68,30 @@ static int outline_step(uint8_t state[37], uint8_t tag,
             end < first || end > source_size || *saw_final)
             return 2;
         size_t window_size = (size_t)(end - cursor);
+        size_t prefix = 1;
         frame[0] = kind == 5 ? 0 : 1;
-        memcpy(frame + 1, source + (size_t)cursor, window_size);
+        if (kind == 5 && link_key) {
+            size_t key_size = strlen(link_key);
+            if (key_size > 255)
+                return 2;
+            frame[0] = 5;
+            frame[1] = (uint8_t)key_size;
+            memcpy(frame + 2, link_key, key_size);
+            prefix = 2 + key_size;
+        }
+        if (prefix > sizeof frame - window_size)
+            return 2;
+        memcpy(frame + prefix, source + (size_t)cursor, window_size);
         size_t reply_size = 0;
-        status = retainedItem(1, frame, window_size + 1, answer,
+        status = retainedItem(1, frame, window_size + prefix, answer,
                               sizeof answer, &reply_size, check_scratch,
                               CHECK_WORDS);
         if (check_scratch[CHECK_WORDS] != guard)
             return 6;
         if (status) {
-            fprintf(stderr, "item %zu status %d code %u\n", items,
-                    status, status == 4 && reply_size == 1 ? answer[0] : 0);
+            fprintf(stderr, "item %zu status %d size %zu code %u\n", items,
+                    status, reply_size,
+                    status == 4 && reply_size == 1 ? answer[0] : 0);
             return 3;
         }
         ++items;
@@ -92,7 +105,7 @@ static int outline_step(uint8_t state[37], uint8_t tag,
                 return 4;
 #else
             if (expected_size == SIZE_MAX) {
-                if (end != source_size || reply_size == 0)
+                if (end != source_size || reply_size != 0)
                     return 4;
             } else if (expected_size == 0) {
                 if (end != source_size || reply_size == 0 ||
@@ -146,30 +159,32 @@ int main(int argc, char **argv) {
     for (size_t at = 0; at < source_size; at += CHUNK) {
         size_t count = source_size - at < CHUNK ? source_size - at : CHUNK;
         int result = outline_step(state, 1, source + at, count,
-                                  source_size, expected_size, &saw_final);
+                                  source_size, expected_size, NULL, &saw_final);
         if (result)
             return result;
     }
     int result = outline_step(state, 0, NULL, 0, source_size,
-                              expected_size, &saw_final);
+                              expected_size, NULL, &saw_final);
     if (result || !saw_final)
         return result ? result : 14;
     fprintf(stderr, "retained checked %zu items\n", items);
 #ifndef SIGMAL_PARSER_PREFIX
     for (int unit = 2; unit < argc; ++unit) {
-        uint8_t next[10] = {4};
-        const char *key = argc == 4 && unit == 2 ? "wordNat" : "tokenSeed";
-        size_t key_size = strlen(key);
-        memcpy(next + 1, key, key_size);
-        int link_status = retainedItem(1, next, key_size + 1, answer,
-                                       sizeof answer, &reply_size,
-                                       check_scratch, CHECK_WORDS);
-        if (link_status || reply_size ||
-            check_scratch[CHECK_WORDS] != guard) {
-            fprintf(stderr, "unit link: status %d, size %zu, code %u\n",
-                    link_status, reply_size,
-                    link_status == 4 && reply_size ? answer[0] : 0);
-            return 16;
+        if (unit == 2) {
+            uint8_t next[10] = {4};
+            const char *key = argc == 4 ? "wordNat" : "tokenSeed";
+            size_t key_size = strlen(key);
+            memcpy(next + 1, key, key_size);
+            int link_status = retainedItem(1, next, key_size + 1, answer,
+                                           sizeof answer, &reply_size,
+                                           check_scratch, CHECK_WORDS);
+            if (link_status || reply_size ||
+                check_scratch[CHECK_WORDS] != guard) {
+                fprintf(stderr, "unit link: status %d, size %zu, code %u\n",
+                        link_status, reply_size,
+                        link_status == 4 && reply_size ? answer[0] : 0);
+                return 16;
+            }
         }
         FILE *input = fopen(argv[unit], "rb");
         if (!input)
@@ -182,15 +197,16 @@ int main(int argc, char **argv) {
         items = 0;
         saw_final = 0;
         size_t wanted = unit == argc - 1 ? 0 : SIZE_MAX;
+        const char *final_key = wanted == SIZE_MAX ? "tokenSeed" : NULL;
         for (size_t at = 0; at < source_size; at += CHUNK) {
             size_t count = source_size - at < CHUNK ? source_size - at : CHUNK;
             result = outline_step(state, 1, source + at, count,
-                                  source_size, wanted, &saw_final);
+                                  source_size, wanted, final_key, &saw_final);
             if (result)
                 return result;
         }
         result = outline_step(state, 0, NULL, 0, source_size,
-                              wanted, &saw_final);
+                              wanted, final_key, &saw_final);
         if (result || !saw_final)
             return result ? result : 19;
         fprintf(stderr, "retained linked %zu items\n", items);
