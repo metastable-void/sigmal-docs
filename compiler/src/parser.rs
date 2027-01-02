@@ -1465,10 +1465,18 @@ mod tests {
         ] {
             let tokens = lex(source).unwrap();
             let mut session = scanner.session().unwrap();
-            let mut frame = Vec::new();
-            frame.push(1);
-            frame.extend_from_slice(source.as_bytes());
-            let mut input = session.step(&frame).unwrap().unwrap();
+            let mut input = Vec::new();
+            for chunk in source.as_bytes().chunks(16) {
+                let mut frame = Vec::with_capacity(chunk.len() + 1);
+                frame.push(1);
+                frame.extend_from_slice(chunk);
+                input.extend(
+                    session
+                        .step(&frame)
+                        .unwrap_or_else(|error| panic!("scanner failed on {source:?}: {error:?}"))
+                        .unwrap(),
+                );
+            }
             input.extend(session.step(&[0]).unwrap().unwrap());
             assert_eq!(
                 checked

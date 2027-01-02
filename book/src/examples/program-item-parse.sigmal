@@ -771,10 +771,12 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     };
     Body => finishMatchBody s t info rest;
 };
-closeLocalBinders = \ (binders : List Binder) (body : Tree)
-    (rows : Entries) -> Result Merged U8 = ^ binders {
-    Nil => Result.Ok Merged U8 (&{ tree = body; rows = rows; });
-    Cons binder rest => ^ eqWord8 body.depth 63 {
+closeLocalBinders = \ (binders : List Binder)
+    -> Tree -> Entries -> Result Merged U8 = ^ binders {
+    Nil => \ (body : Tree) (rows : Entries) -> Result Merged U8 =
+        Result.Ok Merged U8 (&{ tree = body; rows = rows; });
+    Cons binder rest => \ (body : Tree) (rows : Entries)
+        -> Result Merged U8 = ^ eqWord8 body.depth 63 {
         True => Result.Err Merged U8 4;
         False => {
             closed = &{ kind = 21 : U8; first = binder.first;

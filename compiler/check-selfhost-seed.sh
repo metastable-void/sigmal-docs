@@ -128,6 +128,53 @@ if ! grep -Fq 'source check: status 4, code 7' \
     printf '%s\n' 'wrong parser binder row failed for another reason' >&2
     exit 1
 fi
+for boundary in BinderType closeLocalBinders blockState; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser local binder boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+sed -e '/^BinderType =/,$d' \
+    -e 's/= \.std\.core;/= .seed.core;/' \
+    -e 's/= \.machine;/= .seed.machine;/' \
+    book/src/examples/program-item-parse.sigmal \
+    > "$work/parser-local-binders.sigmal"
+sed -n '/^closeLocalBinders = /,/^blockState = /{
+    /^blockState = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-local-binders.sigmal"
+printf '%s\n' '&{ closeLocalBinders = closeLocalBinders; }' \
+    >> "$work/parser-local-binders.sigmal"
+"$work/source-caller" < "$work/parser-local-binders.sigmal" \
+    > "$work/parser-local-binders.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-local-binders.cbor" \
+    > "$work/parser-local-binders-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-local-binders.sigmal" \
+    > "$work/parser-local-binders-rust.cbor"
+cmp "$work/parser-local-binders-replayed.cbor" \
+    "$work/parser-local-binders-rust.cbor"
+sed 's/kind = 21; first = binder.first;/kind = Bool.True; first = binder.first;/' \
+    "$work/parser-local-binders.sigmal" \
+    > "$work/parser-local-binders-wrong.sigmal"
+if cmp -s "$work/parser-local-binders.sigmal" \
+    "$work/parser-local-binders-wrong.sigmal"; then
+    printf '%s\n' 'parser local binder mutation missed its target' >&2
+    exit 1
+fi
+if "$work/source-caller" < "$work/parser-local-binders-wrong.sigmal" \
+    > /dev/null 2> "$work/parser-local-binders-wrong.err"; then
+    printf '%s\n' 'wrong parser local binder row was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'source check: status 4, code 7' \
+    "$work/parser-local-binders-wrong.err"; then
+    cat "$work/parser-local-binders-wrong.err" >&2
+    printf '%s\n' 'wrong parser local binder row failed for another reason' >&2
+    exit 1
+fi
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"

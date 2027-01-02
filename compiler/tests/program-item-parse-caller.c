@@ -114,6 +114,42 @@ int check_item_parse(void) {
         !equal(output, 5, 21, 2, 10) ||
         !equal(output, 6, 23, 0, 12))
         return 136;
+    token(input + 85, 1, 9, 10);
+    token(input + 102, 61, 11, 12);
+    token(input + 119, 2, 13, 14);
+    token(input + 136, 59, 14, 15);
+    token(input + 153, 1, 16, 17);
+    token(input + 170, 125, 18, 19);
+    token(input + 187, 5, 19, 19);
+    if (run(input, 12, output, &length) != 0 || length != 11 * 17 ||
+        !equal(output, 4, 30, 9, 10) ||
+        !equal(output, 5, 2, 13, 14) ||
+        !equal(output, 6, 20, 9, 10) ||
+        !equal(output, 7, 1, 16, 17) ||
+        !equal(output, 8, 21, 9, 17) ||
+        !equal(output, 9, 21, 2, 17) ||
+        !equal(output, 10, 23, 0, 19))
+        return 138;
+    for (size_t names = 61; names <= 63; ++names) {
+        size_t count = 0;
+        const uint8_t open[] = {123, 1, 61, 2, 59};
+        for (size_t i = 0; i < sizeof open; ++i, ++count)
+            token(input + count * 17, open[i], 2 * count, 2 * count + 1);
+        for (size_t i = 0; i < names; ++i, ++count)
+            token(input + count * 17, 1, 2 * count, 2 * count + 1);
+        token(input + count * 17, 125, 2 * count, 2 * count + 1);
+        ++count;
+        token(input + count * 17, 5, 2 * count, 2 * count);
+        ++count;
+        int status = run(input, count, output, &length);
+        if (names == 61) {
+            if (status != 0 || length != (2 * names + 5) * 17 ||
+                !equal(output, 2 * names + 4, 23, 0, 2 * count - 3))
+                return 139;
+        } else if (status != 4 || length != 1 || output[0] != 4) {
+            return 140;
+        }
+    }
     token(input + 17, 1, 2, 5);
     token(input + 34, 128, 6, 8);
     token(input + 51, 1, 9, 10);
