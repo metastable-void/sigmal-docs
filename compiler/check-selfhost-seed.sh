@@ -36,8 +36,8 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
-# DECISION(2027-01-02): Check the resolver's actual definition prefix with the Sigmal frontend. Why: constant scanner and parser stubs would hide resolver behavior.
-for boundary in Bytes validExternal; do
+# DECISION(2027-01-02): Check the resolver through validExternal with an ordinary U64 converter. Why: the seed root omits that standard function; a separate proof compares the adapted result with unmodified production source. Rejected: a constant converter stub (it would hide behavior).
+for boundary in Bytes validExternals; do
     if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
         printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
         exit 1
@@ -45,15 +45,46 @@ for boundary in Bytes validExternal; do
 done
 cat > "$work/resolver-prefix.sigmal" <<'SIGMAL'
 &{ Bool; List; Nat; Option; Result; } = .seed.core;
-&{ U8; U64; bitOr64; eqWord8; lowByte; lowWord;
-   shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
+&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
+   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
     .seed.machine;
 SIGMAL
-sed -n '/^Bytes =/,/^validExternal =/{ /^validExternal =/d; p; }' \
-    book/src/examples/program-unit-resolve-core.sigmal \
+if ! grep -q '^pred = ' book/src/examples/selfhost-word-nat-root-source.sigmal ||
+   ! grep -q '^wordNat = ' book/src/examples/selfhost-word-nat-root-source.sigmal; then
+    printf '%s\n' 'word-to-Nat source boundary is missing' >&2
+    exit 1
+fi
+sed -n '/^pred = /,/^wordNat = /{ /^wordNat = /d; p; }' \
+    book/src/examples/selfhost-word-nat-root-source.sigmal \
     >> "$work/resolver-prefix.sigmal"
+# DECISION(2027-01-02): Keep the U64 entry in the resolver gate. Why: both converters share checked helpers without changing the parser's U32 fixture or its item count. Rejected: adding U64 to the U32 fixture (it expands an unrelated retained parser gate).
+cat >> "$work/resolver-prefix.sigmal" <<'SIGMAL'
+wordNat64 = \ (w : U64) -> Nat = {
+    steps = ^ eqWord64 w 0 { True => 0; False => 64; };
+    r = swap (&{ n = 0; w = w; }) steps;
+    r.n
+};
+SIGMAL
+converter_sites=$(sed -n \
+    '/^Bytes =/,/^validExternals =/{ /^validExternals =/d; p; }' \
+    book/src/examples/program-unit-resolve-core.sigmal |
+    grep -Fc '.std.low.convert.u64.nat' || :)
+if [ "$converter_sites" -ne 1 ]; then
+    printf '%s\n' 'resolver prefix needs exactly one U64 converter call' >&2
+    exit 1
+fi
+sed -n '/^Bytes =/,/^validExternals =/{ /^validExternals =/d; p; }' \
+    book/src/examples/program-unit-resolve-core.sigmal |
+    sed 's/\.std\.low\.convert\.u64\.nat/wordNat64/' \
+    >> "$work/resolver-prefix.sigmal"
+if ! grep -Fq 'drop (wordNat64 entry.size) entry.text' \
+    "$work/resolver-prefix.sigmal" || \
+    grep -Fq '.std.low.convert.u64.nat' "$work/resolver-prefix.sigmal"; then
+    printf '%s\n' 'resolver U64 conversion was not replaced' >&2
+    exit 1
+fi
 printf '%s\n' \
-    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; }' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; wordNat64 = wordNat64; validExternal = validExternal; }' \
     >> "$work/resolver-prefix.sigmal"
 "$work/source-caller" < "$work/resolver-prefix.sigmal" \
     > "$work/resolver-prefix.cbor"
@@ -187,6 +218,50 @@ if ! grep -Fq "<stdin>:$proof_line:" \
     printf '%s\n' 'wrong resolver prefix failed for another reason' >&2
     exit 1
 fi
+sed -n '1,/^validExternals =/{ /^validExternals =/d; p; }' \
+    book/src/examples/program-unit-resolve-core.sigmal \
+    > "$work/resolver-valid-conversion.sigmal"
+cat >> "$work/resolver-valid-conversion.sigmal" <<'SIGMAL'
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+wordProof : Same (U64 -> Nat) checked.wordNat64
+    (.std.low.convert.u64.nat) =
+    Same.Refl (U64 -> Nat) checked.wordNat64;
+validProof : Same (External -> Bool) checked.validExternal validExternal =
+    Same.Refl (External -> Bool) checked.validExternal;
+validProof
+SIGMAL
+"$cli" check --portable "p=$work/resolver-prefix.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-valid-conversion.sigmal"
+sed 's/\.std\.low\.convert\.u64\.nat entry.size/.std.low.convert.u64.nat 0/' \
+    "$work/resolver-valid-conversion.sigmal" \
+    > "$work/resolver-valid-wrong.sigmal"
+if cmp -s "$work/resolver-valid-conversion.sigmal" \
+    "$work/resolver-valid-wrong.sigmal"; then
+    printf '%s\n' 'resolver conversion mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --portable "p=$work/resolver-prefix.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-valid-wrong.sigmal" \
+    > /dev/null 2> "$work/resolver-valid-wrong.err"; then
+    printf '%s\n' 'wrong resolver conversion was accepted' >&2
+    exit 1
+fi
+proof_line=$(grep -n '^validProof :' \
+    "$work/resolver-valid-conversion.sigmal" | cut -d: -f1)
+proof_line=$((proof_line + 1))
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/resolver-valid-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/resolver-valid-wrong.err"; then
+    cat "$work/resolver-valid-wrong.err" >&2
+    printf '%s\n' 'wrong resolver conversion failed for another reason' >&2
+    exit 1
+fi
 "$work/source-caller" \
     < book/src/examples/selfhost-prefixed-numerals-root-source.sigmal \
     > "$work/prefixed-numerals.cbor"
@@ -220,7 +295,7 @@ printf '%s' '.p' | "$cli" prove --portable \
 cmp "$work/word-nat-replayed.cbor" "$work/word-nat-rust.cbor"
 "$cli" check --portable "p=$work/word-nat.cbor" \
     < book/src/examples/selfhost-word-nat-conversion.sigmal
-sed 's/full = Nat.S 0xffffffffffffffff;/full = 0xffffffffffffffff;/' \
+sed 's/True => 0; False => 64;/True => 0; False => 63;/' \
     book/src/examples/selfhost-word-nat-root-source.sigmal \
     > "$work/word-nat-wrong.sigmal"
 if cmp -s book/src/examples/selfhost-word-nat-root-source.sigmal \
