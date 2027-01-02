@@ -216,6 +216,8 @@ int check_unit_resolve(void) {
         return 124;
     if (run_three("b", "l", "b", "", output, &length) != 4 ||
         length != 1 || output[0] != 6 ||
+        run_three("b", "l", "l", "", output, &length) != 4 ||
+        length != 1 || output[0] != 6 ||
         run_three("b", "l", "", "", output, &length) != 4 ||
         length != 1 || output[0] != 253)
         return 125;
