@@ -37,7 +37,7 @@ cc=${CC:-cc}
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
 # DECISION(2027-01-02): Check the resolver's actual definition prefix with the Sigmal frontend. Why: constant scanner and parser stubs would hide resolver behavior.
-for boundary in Bytes sourceLength; do
+for boundary in Bytes sameBytes; do
     if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
         printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
         exit 1
@@ -49,11 +49,11 @@ cat > "$work/resolver-prefix.sigmal" <<'SIGMAL'
    shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
     .seed.machine;
 SIGMAL
-sed -n '/^Bytes =/,/^sourceLength =/{ /^sourceLength =/d; p; }' \
+sed -n '/^Bytes =/,/^sameBytes =/{ /^sameBytes =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal \
     >> "$work/resolver-prefix.sigmal"
 printf '%s\n' \
-    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; }' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; }' \
     >> "$work/resolver-prefix.sigmal"
 "$work/source-caller" < "$work/resolver-prefix.sigmal" \
     > "$work/resolver-prefix.cbor"
@@ -102,6 +102,38 @@ u64Proof : Same (U64 -> Bytes -> Bytes) checked.u64 u64 =
 recordProof : Same (U8 -> U64 -> U64 -> Bytes -> Bytes)
     checked.record record =
     Same.Refl (U8 -> U64 -> U64 -> Bytes -> Bytes) record;
+sourceLengthProof : Same (Bytes -> U64) checked.sourceLength sourceLength =
+    Same.Refl (Bytes -> U64) sourceLength;
+lengthProof : Same (Bytes -> Nat) checked.length length =
+    Same.Refl (Bytes -> Nat) length;
+dropProof : Same (Nat -> Bytes -> Option Bytes) checked.drop drop =
+    Same.Refl (Nat -> Bytes -> Option Bytes) drop;
+skipProof : Same (Nat -> Bytes -> Bytes) checked.skip skip =
+    Same.Refl (Nat -> Bytes -> Bytes) skip;
+pair = cons 9 (cons 4 nil);
+sourceLengthTwo : Same U64 (checked.sourceLength pair) (2 : U64) =
+    Same.Refl U64 (2 : U64);
+lengthTwo : Same Nat (checked.length pair) 2 =
+    Same.Refl Nat 2;
+dropOne : Same (Option Bytes) (checked.drop 1 pair)
+    (Option.Some Bytes (cons 4 nil)) =
+    Same.Refl (Option Bytes) (Option.Some Bytes (cons 4 nil));
+skipOne : Same Bytes (checked.skip 1 pair) (cons 4 nil) =
+    Same.Refl Bytes (cons 4 nil);
+triple = cons 9 (cons 4 (cons 7 nil));
+dropZero : Same (Option Bytes) (checked.drop 0 nil)
+    (Option.Some Bytes nil) =
+    Same.Refl (Option Bytes) (Option.Some Bytes nil);
+dropTwo : Same (Option Bytes) (checked.drop 2 pair)
+    (Option.Some Bytes nil) =
+    Same.Refl (Option Bytes) (Option.Some Bytes nil);
+dropPast : Same (Option Bytes) (checked.drop 3 pair)
+    (Option.None Bytes) =
+    Same.Refl (Option Bytes) (Option.None Bytes);
+skipTwo : Same Bytes (checked.skip 2 triple) (cons 7 nil) =
+    Same.Refl Bytes (cons 7 nil);
+skipPast : Same Bytes (checked.skip 3 pair) nil =
+    Same.Refl Bytes nil;
 encodeStepProof
 SIGMAL
 "$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \

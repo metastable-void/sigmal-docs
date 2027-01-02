@@ -129,23 +129,24 @@ error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
 
 sourceLength = \ (bytes : Bytes) -> U64 = ^ bytes {
-    Nil => 0;
+    Nil => 0 : U64;
     Cons _ rest => wrapAdd64 1 (sourceLength rest);
 };
 length = \ (bytes : Bytes) -> Nat = ^ bytes {
     Nil => 0;
     Cons _ rest => Nat.S (length rest);
 };
-drop = \ (n : Nat) (bytes : Bytes) -> Option Bytes = ^ n {
-    Zero => Option.Some Bytes bytes;
-    S k => ^ bytes {
+:: DECISION(2027-01-02): Return byte-argument functions from drop and skip's Nat matches. Why: the seed checker sees the decreasing n while the changed byte argument stays inside the result function. Rejected: direct defining calls (the seed checker reports a nondecreasing call).
+drop = \ (n : Nat) -> Bytes -> Option Bytes = ^ n {
+    Zero => \ (bytes : Bytes) -> Option Bytes = Option.Some Bytes bytes;
+    S k => \ (bytes : Bytes) -> Option Bytes = ^ bytes {
         Nil => Option.None Bytes;
         Cons _ rest => drop k rest;
     };
 };
-skip = \ (n : Nat) (bytes : Bytes) -> Bytes = ^ n {
-    Zero => bytes;
-    S k => ^ bytes {
+skip = \ (n : Nat) -> Bytes -> Bytes = ^ n {
+    Zero => \ (bytes : Bytes) -> Bytes = bytes;
+    S k => \ (bytes : Bytes) -> Bytes = ^ bytes {
         Nil => nil;
         Cons _ rest => skip k rest;
     };
