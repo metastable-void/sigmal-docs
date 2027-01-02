@@ -1,0 +1,9 @@
+:: SPDX-License-Identifier: CC0-1.0
+:: The self-hosting gate appends this fragment after the parser's definitions.
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+AdvanceType = Nat -> Bytes -> State -> Result Bytes Bytes;
+proof : Same AdvanceType checked advance = Same.Refl AdvanceType checked;
+proof

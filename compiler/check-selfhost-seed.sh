@@ -92,7 +92,7 @@ if ! grep -Fq 'expression does not have the expected type' \
     printf '%s\n' 'incorrect word-to-Nat conversion failed for another reason' >&2
     exit 1
 fi
-# DECISION(2027-01-01): Check closeBodies with typed dependency stubs. Why: the Sigmal frontend does not yet check the full parser. Rejected: copying closeBodies into a fixture (it could drift).
+# DECISION(2027-01-01): Check closeBodies with typed dependency stubs. Why: this isolates the function for proof-byte comparison when full-unit export reaches the depth guard. Rejected: copying closeBodies into a fixture (it could drift).
 for boundary in Step closeBodies badMatchToken; do
     if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
         printf '%s\n' "parser body boundary $boundary is missing" >&2
@@ -615,7 +615,7 @@ sed -e '/^nextRecord =/,$d' \
     > "$work/retained-parser.sigmal"
 # DECISION(2027-01-02): Export otherwise unused parser definitions. Why: re-exporting only enumPhaseStep could hide a well-typed miselaboration.
 cat >> "$work/retained-parser.sigmal" <<'SIGMAL'
-&{ read64 = read64; token = token; octet = octet; u64 = u64;
+&{ empty = empty; read64 = read64; token = token; octet = octet; u64 = u64;
     record = record; encode = encode; error = error;
     leafKind = leafKind; group = group; withPhase = withPhase;
     matchStep = matchStep; nextMatch = nextMatch; hasCloser = hasCloser;
@@ -631,7 +631,7 @@ SIGMAL
     compiler/tests/program-token-seed-retained-caller.c \
     "$work/outline.o" "$work/retained.o" \
     -o "$work/retained-parser-caller"
-"$work/retained-parser-caller" "$work/retained-parser-rust.cbor" \
+"$work/retained-parser-caller" \
     < "$work/retained-parser.sigmal" \
     > "$work/retained-parser-raw.cbor" || {
     printf '%s\n' 'retained parser prefix proof check failed' >&2
@@ -642,4 +642,66 @@ printf '%s' '.p' | "$cli" prove --portable \
     --check-steps 500000000 --check-nodes 10000000 \
     > "$work/retained-parser-reexport.cbor"
 cmp "$work/retained-parser-reexport.cbor" "$work/retained-parser-rust.cbor"
-printf '%s\n' 'self-hosting seed and parser prefix gate passed'
+if ! grep -q '^advance = ' book/src/examples/program-item-parse.sigmal ||
+   ! grep -q '^\\ (input : Bytes)' book/src/examples/program-item-parse.sigmal; then
+    printf '%s\n' 'full parser boundary is missing' >&2
+    exit 1
+fi
+sed -e '/^\\ (input : Bytes)/,$d' \
+    -e 's/\.std\.core/.seed.core/g' \
+    -e 's/\.machine/.seed.machine/g' \
+    book/src/examples/program-item-parse.sigmal \
+    > "$work/retained-parser-full.sigmal"
+printf '\nadvance\n' >> "$work/retained-parser-full.sigmal"
+"$work/retained-parser-caller" \
+    < "$work/retained-parser-full.sigmal" \
+    > "$work/retained-parser-full-raw.cbor" \
+    2> "$work/retained-parser-full.err" || {
+    cat "$work/retained-parser-full.err" >&2
+    printf '%s\n' 'retained full parser check failed' >&2
+    exit 1
+}
+if ! grep -Fq 'retained checked 95 items' "$work/retained-parser-full.err"; then
+    cat "$work/retained-parser-full.err" >&2
+    printf '%s\n' 'retained full parser item count changed' >&2
+    exit 1
+fi
+sed '$d' "$work/retained-parser-full.sigmal" \
+    > "$work/retained-parser-conversion.sigmal"
+cat book/src/examples/selfhost-parser-advance-conversion.sigmal \
+    >> "$work/retained-parser-conversion.sigmal"
+proof_line=$(($(wc -l < "$work/retained-parser-conversion.sigmal") - 1))
+"$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --portable "p=$work/retained-parser-full-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/retained-parser-conversion.sigmal"
+sed 's/startMatch ready.state/startMatch s/' \
+    "$work/retained-parser-conversion.sigmal" \
+    > "$work/retained-parser-wrong-state.sigmal"
+sed 's/depth = base.depth;/depth = closed.depth;/' \
+    "$work/retained-parser-conversion.sigmal" \
+    > "$work/retained-parser-wrong-group.sigmal"
+for mutation in state group; do
+    if cmp -s "$work/retained-parser-conversion.sigmal" \
+        "$work/retained-parser-wrong-$mutation.sigmal"; then
+        printf '%s\n' "parser $mutation mutation missed its target" >&2
+        exit 1
+    fi
+    if "$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+        --portable "p=$work/retained-parser-full-raw.cbor" \
+        --check-steps 500000000 --check-nodes 10000000 \
+        < "$work/retained-parser-wrong-$mutation.sigmal" \
+        > /dev/null 2> "$work/retained-parser-wrong-$mutation.err"; then
+        printf '%s\n' "wrong parser $mutation was accepted" >&2
+        exit 1
+    fi
+    if ! grep -Fq "<stdin>:$proof_line:" \
+        "$work/retained-parser-wrong-$mutation.err" || \
+        ! grep -Fq 'expression does not have the expected type' \
+            "$work/retained-parser-wrong-$mutation.err"; then
+        cat "$work/retained-parser-wrong-$mutation.err" >&2
+        printf '%s\n' "wrong parser $mutation failed for another reason" >&2
+        exit 1
+    fi
+done
+printf '%s\n' 'self-hosting seed and parser through advance gate passed'

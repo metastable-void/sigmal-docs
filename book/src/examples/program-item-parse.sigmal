@@ -1258,6 +1258,54 @@ startAscription = \ (s : State) (t : Token) -> Step = {
     };
     }
 };
+:: DECISION(2027-01-02): Check the closing-group match as a separate item. Why: ordinaryCore exhausted a 1 GiB scratch grant, and this case contains its largest nested match.
+closeGroup = \ (s : State) (t : Token) -> Step =
+    ^ closeBodies s.frames s.current s.arrows
+        s.rows s.depth s.previous Bool.True {
+    Err code => Step.Failure code;
+    Ok closed => ^ closed.frames {
+        Nil => Step.Failure 1;
+        Cons frame rest => ^ frame {
+            Lambda _ => ^ phaseStep closed t {
+                None => Step.Failure 1;
+                Some action => action;
+            };
+            Match _ => Step.Failure 1;
+            Enum _ => ^ phaseStep closed t {
+                None => Step.Failure 1;
+                Some action => action;
+            };
+            Record _ => Step.Failure 1;
+            Block _ => Step.Failure 1;
+            Ascription _ => Step.Failure 1;
+            Group base => ^ closed.current {
+                None => Step.Failure 1;
+                Some tree => ^ finishArrows
+                    closed.arrows tree closed.rows {
+                    Err code => Step.Failure code;
+                    Ok done => {
+                        grouped = &{ kind = done.tree.kind;
+                            first = base.first; end = t.end;
+                            depth = done.tree.depth; };
+                        rows = group done.tree base.first t.end
+                            done.rows;
+                        ^ merge base.parent grouped rows {
+                            Err code => Step.Failure code;
+                            Ok joined => Step.Continue (&{
+                                frames = rest;
+                                arrows = base.arrows;
+                                depth = base.depth;
+                                current = Option.Some Tree joined.tree;
+                                previous = t.end;
+                                rows = joined.rows;
+                            });
+                        }
+                    };
+                };
+            };
+        };
+    };
+};
 ordinaryCore = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
     True => ^ t.rest {
         Nil => ^ closeBodies s.frames s.current s.arrows
@@ -1292,53 +1340,7 @@ ordinaryCore = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
             });
         };
         False => ^ eqWord8 t.kind 41 {
-            True => ^ closeBodies s.frames s.current s.arrows
-                s.rows s.depth s.previous Bool.True {
-                Err code => Step.Failure code;
-                Ok closed => ^ closed.frames {
-                    Nil => Step.Failure 1;
-                    Cons frame rest => ^ frame {
-                        Lambda _ => ^ phaseStep closed t {
-                            None => Step.Failure 1;
-                            Some action => action;
-                        };
-                        Match _ => Step.Failure 1;
-                        Enum _ => ^ phaseStep closed t {
-                            None => Step.Failure 1;
-                            Some action => action;
-                        };
-                        Record _ => Step.Failure 1;
-                        Block _ => Step.Failure 1;
-                        Ascription _ => Step.Failure 1;
-                        Group base => ^ closed.current {
-                            None => Step.Failure 1;
-                            Some tree => ^ finishArrows
-                                closed.arrows tree closed.rows {
-                                Err code => Step.Failure code;
-                                Ok done => {
-                                    grouped = &{ kind = done.tree.kind;
-                                        first = base.first; end = t.end;
-                                        depth = done.tree.depth; };
-                                    rows = group done.tree base.first t.end
-                                        done.rows;
-                                    ^ merge base.parent grouped rows {
-                                        Err code => Step.Failure code;
-                                        Ok joined => Step.Continue (&{
-                                            frames = rest;
-                                            arrows = base.arrows;
-                                            depth = base.depth;
-                                            current = Option.Some Tree
-                                                joined.tree;
-                                            previous = t.end;
-                                            rows = joined.rows;
-                                        });
-                                    }
-                                };
-                            };
-                        };
-                    };
-                };
-            };
+            True => closeGroup s t;
             False => ^ eqWord8 t.kind 128 {
                 True => ^ s.current {
                     None => Step.Failure 1;

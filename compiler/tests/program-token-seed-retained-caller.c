@@ -19,8 +19,10 @@ extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
 #endif
 enum { SOURCE_CAP = SIGMAL_SOURCE_CAP, CHUNK = 32, OUTLINE_WORDS = 131072,
        CHECK_WORDS = SIGMAL_CHECK_WORDS };
-static uint8_t source[SOURCE_CAP], expected[SOURCE_CAP], answer[SOURCE_CAP],
-    frame[SOURCE_CAP + 1];
+static uint8_t source[SOURCE_CAP], answer[SOURCE_CAP], frame[SOURCE_CAP + 1];
+#ifndef SIGMAL_PARSER_PREFIX
+static uint8_t expected[SOURCE_CAP];
+#endif
 static uint64_t outline_scratch[OUTLINE_WORDS],
     check_scratch[CHECK_WORDS + 1];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
@@ -80,7 +82,8 @@ static int outline_step(uint8_t state[37], uint8_t tag,
         if (kind == 5) {
             *saw_final = 1;
 #ifdef SIGMAL_PARSER_PREFIX
-            if (end != source_size || reply_size == 0 || expected_size == 0 ||
+            (void)expected_size;
+            if (end != source_size || reply_size == 0 ||
                 fwrite(answer, 1, reply_size, stdout) != reply_size)
                 return 4;
 #else
@@ -96,6 +99,14 @@ static int outline_step(uint8_t state[37], uint8_t tag,
 }
 
 int main(int argc, char **argv) {
+#ifdef SIGMAL_PARSER_PREFIX
+    if (argc != 1)
+        return 10;
+    (void)argv;
+    size_t source_size = 0, expected_size = 0;
+    if (read_all(stdin, source, &source_size))
+        return 12;
+#else
     if (argc != 2)
         return 10;
     FILE *proof = fopen(argv[1], "rb");
@@ -106,6 +117,7 @@ int main(int argc, char **argv) {
                  read_all(proof, expected, &expected_size);
     if (fclose(proof) || failed)
         return 12;
+#endif
     const uint8_t begin[] = {3, 0, 0, SIGMAL_ALLOWANCE_BYTE, 0};
     size_t reply_size = 0;
     check_scratch[CHECK_WORDS] = guard;
