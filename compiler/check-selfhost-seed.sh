@@ -284,6 +284,41 @@ if ! grep -Fq 'source check: status 4, code 8' \
     printf '%s\n' 'nondecreasing parser call failed for another reason' >&2
     exit 1
 fi
+for boundary in leaf leafKind isBinder withPhase ascriptionContext \
+    bareBlockHead ascriptionError startAscription; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser ascription boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+cat "$work/parser-prefix.sigmal" > "$work/parser-ascription.sigmal"
+sed -n '/^leaf = /,/^leafKind = /{
+    /^leafKind = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-ascription.sigmal"
+sed -n '/^isBinder = /,/^withPhase = /{
+    /^withPhase = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-ascription.sigmal"
+sed -n '/^ascriptionContext = /,/^startAscription = /{
+    /^startAscription = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-ascription.sigmal"
+printf '%s\n' '&{ ascriptionContext = ascriptionContext; bareBlockHead = bareBlockHead; ascriptionError = ascriptionError; }' \
+    >> "$work/parser-ascription.sigmal"
+"$work/source-caller" < "$work/parser-ascription.sigmal" \
+    > "$work/parser-ascription.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-ascription.cbor" \
+    > "$work/parser-ascription-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-ascription.sigmal" \
+    > "$work/parser-ascription-rust.cbor"
+cmp "$work/parser-ascription-replayed.cbor" \
+    "$work/parser-ascription-rust.cbor"
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"

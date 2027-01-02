@@ -1154,39 +1154,40 @@ projectLeaf = \ (s : State) (t : Token) -> Step =
         });
     };
 };
+:: DECISION(2027-01-02): Give numeric context outcomes explicit U8 types. Why: the source checker cannot retry direct List arms at an expected word width. Rejected: adding a broad checker rule for this parser helper.
 ascriptionContext = \ (frames : List Frame) -> U8 = ^ frames {
-    Nil => 0;
+    Nil => 0 : U8;
     Cons frame rest => ^ frame {
-        Group _ => 0;
+        Group _ => 0 : U8;
         Ascription _ => 1;
         Match info => ^ info.stage {
-            Subject => 2;
+            Subject => 2 : U8;
             KeyOrClose => 1;
             Binders => 1;
             Body => 0;
         };
         Lambda info => ^ info.phase {
-            Domain _ => 1;
+            Domain _ => 1 : U8;
             Signature _ => 2;
             Body _ => ^ info.base.arrows {
                 Nil => ascriptionContext rest;
-                Cons _ _ => 2;
+                Cons _ _ => 2 : U8;
             };
             Open => 1; Name => 1; Colon _ => 1; Arrow _ => 1;
         };
         Enum info => ^ info.stage {
-            FieldDomain _ => 1;
+            FieldDomain _ => 1 : U8;
             Open => 1; KeyOrClose => 1; KeyEnd => 1;
             FieldName => 1; FieldColon _ => 1;
         };
         Record info => ^ info.stage {
             Field _ => ^ eqWord8 info.mode 25 {
-                True => 1; False => 0;
+                True => 1 : U8; False => 0;
             };
             Open => 1; KeyOrClose => 1; Separator _ => 1;
         };
         Block info => ^ info.stage {
-            Item => 0;
+            Item => 0 : U8;
             Equal _ => 1;
             Value _ => 0;
         };
@@ -1195,7 +1196,6 @@ ascriptionContext = \ (frames : List Frame) -> U8 = ^ frames {
 bareBlockHead = \ (s : State) -> Bool = ^ s.current {
     None => Bool.False;
     Some left => ^ s.arrows {
-        Cons _ _ => Bool.False;
         Nil => ^ isBinder left.kind {
             False => Bool.False;
             True => ^ s.rows {
@@ -1209,6 +1209,7 @@ bareBlockHead = \ (s : State) -> Bool = ^ s.current {
                 };
             };
         };
+        Cons _ _ => Bool.False;
     };
 };
 ascriptionError = \ (s : State) -> U8 = {
@@ -1216,16 +1217,16 @@ ascriptionError = \ (s : State) -> U8 = {
     ^ eqWord8 code 0 {
         False => code;
         True => ^ s.frames {
-            Nil => 0;
+            Nil => 0 : U8;
             Cons frame _ => ^ frame {
                 Block info => ^ info.stage {
                     Item => ^ bareBlockHead s {
-                        True => 1; False => 0;
+                        True => 1 : U8; False => 0;
                     };
                     Equal _ => 1;
                     Value _ => 0;
                 };
-                Group _ => 0;
+                Group _ => 0 : U8;
                 Lambda _ => 0;
                 Match _ => 0;
                 Enum _ => 0;
