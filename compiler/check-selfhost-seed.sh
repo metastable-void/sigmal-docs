@@ -704,4 +704,89 @@ for mutation in state group; do
         exit 1
     fi
 done
-printf '%s\n' 'self-hosting seed and parser through advance gate passed'
+# DECISION(2027-01-02): Check the parser entry with the ordinary converter. Why: the seed parser rejects rooted calls in expression position, and its root has no converter. Rejected: a compiler-only conversion primitive (it would bypass self-hosting).
+if ! grep -q '^pred = ' book/src/examples/selfhost-word-nat-root-source.sigmal ||
+   ! grep -q '^wordNat$' book/src/examples/selfhost-word-nat-root-source.sigmal; then
+    printf '%s\n' 'word-to-Nat source boundary is missing' >&2
+    exit 1
+fi
+sed '$d' "$work/retained-parser-full.sigmal" > "$work/retained-parser-entry.sigmal"
+sed -n '/^pred = /,$p' book/src/examples/selfhost-word-nat-root-source.sigmal |
+    sed '$d' >> "$work/retained-parser-entry.sigmal"
+sed -n '/^\\ (input : Bytes)/,$p' book/src/examples/program-item-parse.sigmal |
+    sed 's/\.std\.low\.convert\.u32\.nat allowance/wordNat allowance/' \
+    >> "$work/retained-parser-entry.sigmal"
+if ! grep -Fq 'advance (wordNat allowance)' "$work/retained-parser-entry.sigmal"; then
+    printf '%s\n' 'parser entry conversion was not replaced' >&2
+    exit 1
+fi
+"$work/retained-parser-caller" \
+    < "$work/retained-parser-entry.sigmal" \
+    > "$work/retained-parser-entry-raw.cbor" \
+    2> "$work/retained-parser-entry.err" || {
+    cat "$work/retained-parser-entry.err" >&2
+    printf '%s\n' 'retained parser entry check failed' >&2
+    exit 1
+}
+if ! grep -Fq 'retained checked 103 items' "$work/retained-parser-entry.err"; then
+    cat "$work/retained-parser-entry.err" >&2
+    printf '%s\n' 'retained parser entry item count changed' >&2
+    exit 1
+fi
+printf '%s' '.p' | "$cli" check --portable \
+    "p=$work/retained-parser-entry-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000
+sed '/^\\ (input : Bytes)/,$d' book/src/examples/program-item-parse.sigmal \
+    > "$work/retained-parser-entry-conversion.sigmal"
+cat >> "$work/retained-parser-entry-conversion.sigmal" <<'SIGMAL'
+checked = .p;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+EntryType = Bytes -> U32 -> Result Bytes Bytes;
+SIGMAL
+sed -n '/^\\ (input : Bytes)/,$p' book/src/examples/program-item-parse.sigmal |
+    sed -e '1s/^/standard = /' -e '$s/$/;/' \
+    >> "$work/retained-parser-entry-conversion.sigmal"
+cat >> "$work/retained-parser-entry-conversion.sigmal" <<'SIGMAL'
+proof : Same EntryType checked standard = Same.Refl EntryType checked;
+proof
+SIGMAL
+proof_line=$(($(wc -l < "$work/retained-parser-entry-conversion.sigmal") - 1))
+"$cli" check --portable "p=$work/retained-parser-entry-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/retained-parser-entry-conversion.sigmal"
+sed 's/\.std\.low\.convert\.u32\.nat allowance/.std.low.convert.u32.nat 0/' \
+    "$work/retained-parser-entry-conversion.sigmal" \
+    > "$work/retained-parser-entry-wrong.sigmal"
+if cmp -s "$work/retained-parser-entry-conversion.sigmal" \
+    "$work/retained-parser-entry-wrong.sigmal"; then
+    printf '%s\n' 'parser entry mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --portable "p=$work/retained-parser-entry-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/retained-parser-entry-wrong.sigmal" \
+    > /dev/null 2> "$work/retained-parser-entry-wrong.err"; then
+    printf '%s\n' 'wrong parser entry was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/retained-parser-entry-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/retained-parser-entry-wrong.err"; then
+    cat "$work/retained-parser-entry-wrong.err" >&2
+    printf '%s\n' 'wrong parser entry failed for another reason' >&2
+    exit 1
+fi
+printf '%s' '.p' | "$cli" x86_64-ir itemParse program/1 --portable \
+    "p=$work/retained-parser-entry-raw.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    > "$work/retained-parser-entry.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/retained-parser-entry.o" "$work/retained-parser-entry.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-item-parse-caller.c \
+    "$work/retained-parser-entry.o" -o "$work/retained-parser-entry-caller"
+"$work/retained-parser-entry-caller"
+printf '%s\n' 'self-hosting seed and parser entry gate passed'
