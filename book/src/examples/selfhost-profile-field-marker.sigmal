@@ -1,0 +1,76 @@
+:: The profile_field_marker_only_applies_to_structural_rows Rust test exposes
+:: these private checker functions under .probe.
+&{ Bool; List; Option; } = .std.core;
+&{ U8; U64; } = .machine;
+kernel = .dependentKernel;
+checker = .probe;
+Family = kernel.Family;
+Term = kernel.Term;
+field = Term.Var 255;
+fields = List.Cons Term field (List.Nil Term);
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+option = List.Cons Family Family.ProfileOption (List.Nil Family);
+optionDomain : Same Term
+    (checker.enumFieldDomain option 0 field) field =
+    Same.Refl Term field;
+optionRetry : Same Bool
+    (checker.structuralSelfFields option 0 fields) Bool.False =
+    Same.Refl Bool Bool.False;
+structural = List.Cons Family (Family.Structural (&{
+    level = 0;
+    keys = List.Nil (List U8);
+    fields = List.Nil (List Term);
+})) (List.Nil Family);
+self = Term.Atom (kernel.Atom.FamilyRef 0);
+structuralDomain : Same Term
+    (checker.enumFieldDomain structural 0 field) self =
+    Same.Refl Term self;
+structuralRetry : Same Bool
+    (checker.structuralSelfFields structural 0 fields) Bool.True =
+    Same.Refl Bool Bool.True;
+branch : checker.Node = &{
+    term = Term.Atom kernel.Atom.Nat;
+    claim = Option.Some Term (Term.Pi (&{
+        left = field; right = Term.Atom (kernel.Atom.Word 8);
+    }));
+    literal = Option.None U64;
+    word = Option.None checker.WordAlt;
+    first = 0; end = 0;
+};
+arm : checker.EnumArm = &{
+    key = .std.core.bytes.toList b"Some"; branch = branch;
+};
+stack = List.Cons checker.Entry
+    (checker.Entry.Matching (checker.Match.EnumSecond (&{
+        subject = branch; family = 0;
+        keys = List.Nil (List U8); pending = List.Nil U8;
+        remaining = fields; bound = 0;
+        arms = List.Nil checker.EnumArm;
+        ty = Term.Atom (kernel.Atom.Word 8); level = 0;
+        selfSites = List.Nil U64; parameters = fields;
+        defining = Bool.False;
+    }))) (List.Nil checker.Entry);
+binderAnswer : Bool = ^ checker.enumBinderTarget option stack 7 {
+    Err _ => Bool.True;
+    Ok maybe => ^ maybe {
+        None => Bool.True;
+        Some target => ^ target.answers {
+            None => Bool.False;
+            Some _ => Bool.True;
+        };
+    };
+};
+binderProof : Same Bool binderAnswer Bool.False =
+    Same.Refl Bool Bool.False;
+retryWidth : U8 = ^ checker.wordArm
+    (checker.initialResult 1) 8 fields arm 1 {
+    Err _ => 255;
+    Ok result => ^ result.value.branch.word {
+        None => 255;
+        Some alternative => alternative.width;
+    };
+};
+wordArmProof : Same U8 retryWidth 8 = Same.Refl U8 8;
+wordArmProof

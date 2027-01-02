@@ -1049,6 +1049,28 @@ selfFields = \ (fields : List Term) -> Bool = ^ fields {
         False => selfFields rest;
     };
 };
+:: DECISION(2027-01-02): Interpret Var 255 as a self field only in structural family rows. Why: an open Option or Result payload may refer to an ordinary binder at index 255. Rejected: testing for empty family parameters (future structural families may have parameters).
+structuralFamily = \ (families : kernel.Families) (family : Nat)
+    -> Bool = ^ kernel.familyAt family families {
+    None => Bool.False;
+    Some found => ^ found {
+        Structural _ => Bool.True;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileBool => Bool.False; ProfileList => Bool.False;
+        ProfileResult => Bool.False; ProfileOption => Bool.False;
+        ProfileWord _ => Bool.False;
+    };
+};
+structuralSelfField = \ (families : kernel.Families) (family : Nat)
+    (field : Term) -> Bool = ^ structuralFamily families family {
+    False => Bool.False;
+    True => kernel.isSelfField field;
+};
+structuralSelfFields = \ (families : kernel.Families) (family : Nat)
+    (fields : List Term) -> Bool = ^ structuralFamily families family {
+    False => Bool.False;
+    True => selfFields fields;
+};
 selfRows = \ (rows : List (List Term)) -> Bool = ^ rows {
     Nil => Bool.False;
     Cons fields rest => ^ selfFields fields {
@@ -2223,14 +2245,14 @@ enumAnswerPlan = \ (remaining : List Term) (sites : List U64)
     };
 EnumBinderTarget = &{ domain : Term; stack : Stack;
     answers : Option EnumAnswerPlan; };
-enumFieldDomain = \ (family : Nat) (field : Term) -> Term =
-    ^ kernel.isSelfField field {
+enumFieldDomain = \ (families : kernel.Families) (family : Nat)
+    (field : Term) -> Term = ^ structuralSelfField families family field {
         True => Term.Atom (Atom.FamilyRef family);
         False => field;
     };
 noEnumBinder = Result.Ok (Option EnumBinderTarget) U8
     (Option.None EnumBinderTarget);
-enumBinderTarget = \ (stack : Stack) (site : U64)
+enumBinderTarget = \ (families : kernel.Families) (stack : Stack) (site : U64)
     -> Result (Option EnumBinderTarget) U8 = ^ stack {
     Nil => noEnumBinder;
     Cons top rest => ^ top {
@@ -2244,7 +2266,7 @@ enumBinderTarget = \ (stack : Stack) (site : U64)
                 Cons domain remaining => Result.Ok
                     (Option EnumBinderTarget) U8
                     (Option.Some EnumBinderTarget (&{
-                        domain = enumFieldDomain info.family domain;
+                        domain = enumFieldDomain families info.family domain;
                         stack = List.Cons Entry (Entry.Matching
                             (Match.EnumFirst (&{
                                 node = info.node; family = info.family;
@@ -2260,14 +2282,14 @@ enumBinderTarget = \ (stack : Stack) (site : U64)
             EnumSecond info => ^ info.remaining {
                 Nil => Result.Err (Option EnumBinderTarget) U8 7;
                 Cons domain remaining => {
-                    sites = ^ kernel.isSelfField domain {
+                    sites = ^ structuralSelfField families info.family domain {
                         True => List.Cons U64 site info.selfSites;
                         False => info.selfSites;
                     };
                     Result.Ok
                     (Option EnumBinderTarget) U8
                     (Option.Some EnumBinderTarget (&{
-                        domain = enumFieldDomain info.family domain;
+                        domain = enumFieldDomain families info.family domain;
                         stack = List.Cons Entry (Entry.Matching
                             (Match.EnumSecond (&{
                                 subject = info.subject;
@@ -2287,7 +2309,7 @@ enumBinderTarget = \ (stack : Stack) (site : U64)
                 };
             };
         };
-        Binder marker => ^ enumBinderTarget rest site {
+        Binder marker => ^ enumBinderTarget families rest site {
             Err code => Result.Err (Option EnumBinderTarget) U8 code;
             Ok found => ^ found {
                 None => noEnumBinder;
@@ -2353,7 +2375,7 @@ binderOld = \ (s : Check) (t : Row) -> Result Check U8 =
     };
 };
 binder = \ (s : Check) (t : Row) -> Result Check U8 =
-    ^ enumBinderTarget s.stack t.first {
+    ^ enumBinderTarget s.families s.stack t.first {
     Err code => Result.Err Check U8 code;
     Ok found => ^ found {
         None => binderOld s t;
@@ -3161,7 +3183,7 @@ wordArm = \ (s : Check) (family : Nat) (parameters : List Term)
     });
     None => ^ enumFields s.families family parameters arm.key {
         None => Result.Err (kernel.Progress EnumArm) U8 8;
-        Some fields => ^ selfFields fields {
+        Some fields => ^ structuralSelfFields s.families family fields {
             :: DECISION(2026-12-31): Keep a direct self arm width-neutral during word retry. Why: the kernel checks it under the final motive. Rejected: demanding a closed sample (it rejects valid recursive arms).
             True => Result.Ok (kernel.Progress EnumArm) U8 (&{
                 value = withWordArm arm 0; work = work;

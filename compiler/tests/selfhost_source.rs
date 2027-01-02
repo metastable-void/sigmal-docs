@@ -71,6 +71,44 @@ fn dependent_conversion_has_a_reference_verdict_for_self_hosting() {
 }
 
 #[test]
+fn profile_field_marker_only_applies_to_structural_rows() {
+    let original =
+        include_str!("../../book/src/examples/program-source-check-dependent-core.sigmal");
+    let exposed = original.replacen(
+        "encodeTerm = encodeTerm;",
+        "encodeTerm = encodeTerm; enumFieldDomain = enumFieldDomain; structuralSelfFields = structuralSelfFields; enumBinderTarget = enumBinderTarget; wordArm = wordArm; Entry = Entry; Match = Match; Node = Node; EnumArm = EnumArm; WordAlt = WordAlt;",
+        1,
+    );
+    assert_ne!(exposed.len(), original.len());
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 10_000_000;
+    compiler.limits.steps = 500_000_000;
+    compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/selfhost-profile-field-marker.sigmal"),
+            None,
+            |query, offer| {
+                let bytes: &[u8] = match query {
+                    Lookup::Text("probe") => b"probe",
+                    Lookup::Read("probe") => exposed.as_bytes(),
+                    Lookup::Text("dependentKernel") => b"dependentKernel",
+                    Lookup::Read("dependentKernel") => {
+                        include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
+                    }
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                };
+                offer(bytes)?;
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+#[test]
 fn dependent_checker_seed_checks_and_lowers_without_llvm() {
     let mut compiler = Compiler::new();
     compiler.limits.nodes = 5_000_000;
