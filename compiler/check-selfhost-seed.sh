@@ -36,7 +36,7 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
-for boundary in Bytes valid; do
+for boundary in Bytes isName; do
     if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
         printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
         exit 1
@@ -44,8 +44,9 @@ for boundary in Bytes valid; do
 done
 cat > "$work/resolver-prefix.sigmal" <<'SIGMAL'
 &{ Bool; List; Nat; Option; Result; } = .seed.core;
-&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
-   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; widen; widenWord; } =
+&{ U8; U32; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
+   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; wrapSub;
+   widen; widenWord; } =
     .seed.machine;
 SIGMAL
 if ! grep -q '^pred = ' book/src/examples/selfhost-word-nat-root-source.sigmal ||
@@ -65,14 +66,14 @@ wordNat64 = \ (w : U64) -> Nat = {
 };
 SIGMAL
 converter_sites=$(sed -n \
-    '/^Bytes =/,/^valid =/{ /^valid =/d; p; }' \
+    '/^Bytes =/,/^isName =/{ /^isName =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal |
     grep -Fc '.std.low.convert.u64.nat' || :)
-if [ "$converter_sites" -ne 2 ]; then
-    printf '%s\n' 'resolver prefix needs exactly two U64 converter calls' >&2
+if [ "$converter_sites" -ne 4 ]; then
+    printf '%s\n' 'resolver prefix needs exactly four U64 converter calls' >&2
     exit 1
 fi
-sed -n '/^Bytes =/,/^valid =/{ /^valid =/d; p; }' \
+sed -n '/^Bytes =/,/^isName =/{ /^isName =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal |
     sed 's/\.std\.low\.convert\.u64\.nat/wordNat64/' \
     >> "$work/resolver-prefix.sigmal"
@@ -80,12 +81,16 @@ if ! grep -Fq 'drop (wordNat64 entry.size) entry.text' \
     "$work/resolver-prefix.sigmal" || \
     ! grep -Fq 'sameBytes (wordNat64 first.size)' \
     "$work/resolver-prefix.sigmal" || \
+    ! grep -Fq 'skip (wordNat64 (sub64 first base)) source' \
+    "$work/resolver-prefix.sigmal" || \
+    ! grep -Fq 'sameBytes (wordNat64 count) text name.text' \
+    "$work/resolver-prefix.sigmal" || \
     grep -Fq '.std.low.convert.u64.nat' "$work/resolver-prefix.sigmal"; then
     printf '%s\n' 'resolver U64 conversion was not replaced' >&2
     exit 1
 fi
 printf '%s\n' \
-    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; wordNat64 = wordNat64; validExternal = validExternal; validExternals = validExternals; sameExternal = sameExternal; duplicateExternal = duplicateExternal; duplicateExternals = duplicateExternals; externalFault = externalFault; }' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; wordNat64 = wordNat64; validExternal = validExternal; validExternals = validExternals; sameExternal = sameExternal; duplicateExternal = duplicateExternal; duplicateExternals = duplicateExternals; externalFault = externalFault; valid = valid; sub64 = sub64; at = at; find = find; lookup = lookup; }' \
     >> "$work/resolver-prefix.sigmal"
 "$work/source-caller" < "$work/resolver-prefix.sigmal" \
     > "$work/resolver-prefix.cbor"
@@ -219,7 +224,7 @@ if ! grep -Fq "<stdin>:$proof_line:" \
     printf '%s\n' 'wrong resolver prefix failed for another reason' >&2
     exit 1
 fi
-sed -n '1,/^valid =/{ /^valid =/d; p; }' \
+sed -n '1,/^isName =/{ /^isName =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal \
     > "$work/resolver-valid-conversion.sigmal"
 cat >> "$work/resolver-valid-conversion.sigmal" <<'SIGMAL'
@@ -247,6 +252,22 @@ duplicateExternalsProof : Same (Externals -> Bool)
 externalFaultProof : Same (Externals -> Bool -> U8)
     checked.externalFault externalFault =
     Same.Refl (Externals -> Bool -> U8) checked.externalFault;
+validSpanProof : Same (U64 -> U64 -> U64 -> U64 -> Bool)
+    checked.valid valid =
+    Same.Refl (U64 -> U64 -> U64 -> U64 -> Bool) checked.valid;
+sub64Proof : Same (U64 -> U64 -> U64) checked.sub64 sub64 =
+    Same.Refl (U64 -> U64 -> U64) checked.sub64;
+atProof : Same (Bytes -> U64 -> U64 -> Bytes) checked.at at =
+    Same.Refl (Bytes -> U64 -> U64 -> Bytes) checked.at;
+findProof : Same (Bindings -> U64 -> Bytes -> Option U64)
+    checked.find find =
+    Same.Refl (Bindings -> U64 -> Bytes -> Option U64) checked.find;
+lookupProof : Same
+    (Bytes -> U64 -> U64 -> U64 -> U64 -> Bindings -> Option U64)
+    checked.lookup lookup =
+    Same.Refl
+        (Bytes -> U64 -> U64 -> U64 -> U64 -> Bindings -> Option U64)
+        checked.lookup;
 noKeysFalse : Same Bool
     (checked.validExternals noExternals Bool.False) Bool.False =
     Same.Refl Bool Bool.False;
@@ -322,6 +343,44 @@ distinctFault : Same U8
     (externalFault
         (withExternal namedKey (withExternal differentKey noExternals)) Bool.False)
     (0 : U8) = Same.Refl U8 (0 : U8);
+validSpan : Same Bool (checked.valid 10 14 10 14) Bool.True =
+    Same.Refl Bool Bool.True;
+emptySpan : Same Bool (checked.valid 10 14 14 14) Bool.True =
+    Same.Refl Bool Bool.True;
+beforeBase : Same Bool (checked.valid 10 14 9 12) Bool.False =
+    Same.Refl Bool Bool.False;
+reversedSpan : Same Bool (checked.valid 10 14 13 12) Bool.False =
+    Same.Refl Bool Bool.False;
+pastEnd : Same Bool (checked.valid 10 14 12 15) Bool.False =
+    Same.Refl Bool Bool.False;
+sourcePair = cons 65 (cons 66 nil);
+sourceTail : Same Bytes (at sourcePair 10 11) (cons 66 nil) =
+    Same.Refl Bytes (cons 66 nil);
+nameRow = &{ first = 11 : U64; end = 12 : U64;
+    text = cons 66 nil; };
+found : Same (Option U64)
+    (find (binding nameRow noBindings) 1 (cons 66 nil))
+    (Option.Some U64 11) = Same.Refl (Option U64) (Option.Some U64 11);
+wrongLength = &{ first = 10 : U64; end = 12 : U64;
+    text = cons 66 (cons 67 nil); };
+lengthMismatch : Same (Option U64)
+    (find (binding wrongLength noBindings) 1 (cons 66 nil))
+    (Option.None U64) = Same.Refl (Option U64) (Option.None U64);
+findLater : Same (Option U64)
+    (find (binding wrongLength (binding nameRow noBindings)) 1 (cons 66 nil))
+    (Option.Some U64 11) = Same.Refl (Option U64) (Option.Some U64 11);
+wrapName = &{ first = 0xffffffffffffffff : U64; end = 0 : U64;
+    text = cons 66 nil; };
+foundAcrossWrap : Same (Option U64)
+    (find (binding wrapName noBindings) 1 (cons 66 nil))
+    (Option.Some U64 0xffffffffffffffff) =
+    Same.Refl (Option U64) (Option.Some U64 0xffffffffffffffff);
+lookedUp : Same (Option U64)
+    (lookup sourcePair 10 12 11 12 (binding nameRow noBindings))
+    (Option.Some U64 11) = Same.Refl (Option U64) (Option.Some U64 11);
+invalidLookup : Same (Option U64)
+    (lookup sourcePair 10 12 11 13 (binding nameRow noBindings))
+    (Option.None U64) = Same.Refl (Option U64) (Option.None U64);
 validProof
 SIGMAL
 "$cli" check --portable "p=$work/resolver-prefix.cbor" \
@@ -455,6 +514,87 @@ if ! grep -Fq "<stdin>:$proof_line:" \
         "$work/resolver-fault-wrong.err"; then
     cat "$work/resolver-fault-wrong.err" >&2
     printf '%s\n' 'wrong resolver external fault failed elsewhere' >&2
+    exit 1
+fi
+sed 's/at source base first/at source base end/' \
+    "$work/resolver-valid-conversion.sigmal" \
+    > "$work/resolver-lookup-wrong.sigmal"
+if cmp -s "$work/resolver-valid-conversion.sigmal" \
+    "$work/resolver-lookup-wrong.sigmal"; then
+    printf '%s\n' 'resolver lookup mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --portable "p=$work/resolver-prefix.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-lookup-wrong.sigmal" \
+    > /dev/null 2> "$work/resolver-lookup-wrong.err"; then
+    printf '%s\n' 'wrong resolver lookup was accepted' >&2
+    exit 1
+fi
+proof_line=$(grep -n '^lookupProof :' \
+    "$work/resolver-valid-conversion.sigmal" | cut -d: -f1)
+proof_line=$((proof_line + 3))
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/resolver-lookup-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/resolver-lookup-wrong.err"; then
+    cat "$work/resolver-lookup-wrong.err" >&2
+    printf '%s\n' 'wrong resolver lookup failed elsewhere' >&2
+    exit 1
+fi
+cat > "$work/resolver-sub64-proof.sigmal" <<'SIGMAL'
+&{ U32; U64; bitOr64; lowWord; shiftLeft64; shiftRight64;
+   wrapAdd64; wrapSub; wrapSub64; widenWord; } = .machine;
+SIGMAL
+sed -n '/^sub64 =/,/^at =/{ /^at =/d; p; }' \
+    book/src/examples/program-unit-resolve-core.sigmal \
+    >> "$work/resolver-sub64-proof.sigmal"
+cat >> "$work/resolver-sub64-proof.sigmal" <<'SIGMAL'
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : Same A x x;
+};
+p0 : Same U64 (sub64 0 0) (wrapSub64 0 0) =
+    Same.Refl U64 (0 : U64);
+p1 : Same U64 (sub64 0 1) (wrapSub64 0 1) =
+    Same.Refl U64 (0xffffffffffffffff : U64);
+p2 : Same U64 (sub64 0x100000000 1) (wrapSub64 0x100000000 1) =
+    Same.Refl U64 (0xffffffff : U64);
+p3 : Same U64 (sub64 0xffffffff 0x100000000)
+    (wrapSub64 0xffffffff 0x100000000) =
+    Same.Refl U64 (0xffffffffffffffff : U64);
+p4 : Same U64 (sub64 0 0xffffffffffffffff)
+    (wrapSub64 0 0xffffffffffffffff) =
+    Same.Refl U64 (1 : U64);
+p5 : Same U64 (sub64 0xabcdef0123456789 0xabcdef0123456789)
+    (wrapSub64 0xabcdef0123456789 0xabcdef0123456789) =
+    Same.Refl U64 (0 : U64);
+p5
+SIGMAL
+"$cli" check --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-sub64-proof.sigmal"
+sed '/^sub64 =/,/^};/ s/(0xffffffff : U32)/(0xfffffffe : U32)/g' \
+    "$work/resolver-sub64-proof.sigmal" \
+    > "$work/resolver-sub64-wrong.sigmal"
+if cmp -s "$work/resolver-sub64-proof.sigmal" \
+    "$work/resolver-sub64-wrong.sigmal"; then
+    printf '%s\n' 'resolver U64 subtraction mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-sub64-wrong.sigmal" \
+    > /dev/null 2> "$work/resolver-sub64-wrong.err"; then
+    printf '%s\n' 'wrong resolver U64 subtraction was accepted' >&2
+    exit 1
+fi
+proof_line=$(grep -n '^p0 :' \
+    "$work/resolver-sub64-proof.sigmal" | cut -d: -f1)
+proof_line=$((proof_line + 1))
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/resolver-sub64-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/resolver-sub64-wrong.err"; then
+    cat "$work/resolver-sub64-wrong.err" >&2
+    printf '%s\n' 'wrong resolver U64 subtraction failed elsewhere' >&2
     exit 1
 fi
 "$work/source-caller" \

@@ -1,7 +1,7 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
 &{ U8; U32; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
    ltWord64; shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64;
-   wrapSub8; wrapSub64; widen; widenWord; } = .machine;
+   wrapSub; wrapSub8; widen; widenWord; } = .machine;
 
 :: Shared ASCII scanner and resolver for whole units and individual items.
 :: Expressions use the item parser subset.
@@ -231,24 +231,33 @@ valid = \ (base : U64) (size : U64) (first : U64) (end : U64) -> Bool =
         };
         };
     };
+:: DECISION(2027-01-02): Compute wrapping U64 subtraction from checked U32 operations. Why: this keeps the seed kernel profile fixed. Rejected: adding a trusted WrapSub64 operation (the existing operations suffice).
+sub64 = \ (a : U64) (b : U64) -> U64 = {
+    hi = wrapSub (0xffffffff : U32) (lowWord (shiftRight64 b 32));
+    lo = wrapSub (0xffffffff : U32) (lowWord b);
+    complement = bitOr64 (shiftLeft64 (widenWord hi) 32) (widenWord lo);
+    wrapAdd64 (wrapAdd64 a complement) 1
+};
 at = \ (source : Bytes) (base : U64) (first : U64) -> Bytes =
-    skip (.std.low.convert.u64.nat (wrapSub64 first base)) source;
-find = \ (names : Bindings) (count : U64) (text : Bytes)
-    -> Option U64 = ^ names {
-    Nil => Option.None U64;
-    Cons name rest => ^ eqWord64 count (wrapSub64 name.end name.first) {
-        False => find rest count text;
-        True => ^ sameBytes (.std.low.convert.u64.nat count) text name.text {
-            True => Option.Some U64 name.first;
+    skip (.std.low.convert.u64.nat (sub64 first base)) source;
+:: DECISION(2027-01-02): Return both lookup inputs from the names match as a function. Why: the seed checker supports at most one unchanged trailing argument in a direct recursive match. Rejected: retaining the direct three-argument match (its recursive spine exceeds that limit).
+:: DECISION(2027-01-02): Compare the end with wrapping start plus count. Why: modular cancellation preserves the length test without subtraction. Rejected: computing end minus start (the extra operation is unnecessary).
+find = \ (names : Bindings) -> U64 -> Bytes -> Option U64 = ^ names {
+    Nil => \ (count : U64) (text : Bytes) -> Option U64 = Option.None U64;
+    Cons name rest => \ (count : U64) (text : Bytes) -> Option U64 =
+        ^ eqWord64 name.end (wrapAdd64 name.first count) {
             False => find rest count text;
+            True => ^ sameBytes (.std.low.convert.u64.nat count) text name.text {
+                True => Option.Some U64 name.first;
+                False => find rest count text;
+            };
         };
-    };
 };
 lookup = \ (source : Bytes) (base : U64) (size : U64)
     (first : U64) (end : U64) (names : Bindings)
     -> Option U64 = ^ valid base size first end {
     False => Option.None U64;
-    True => find names (wrapSub64 end first)
+    True => find names (sub64 end first)
         (at source base first);
 };
 isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
@@ -402,8 +411,8 @@ sameBinder = \ (source : Bytes) (base : U64) (size : U64)
     True => ^ valid base size second.first second.end {
         False => Bool.False;
         True => {
-            count = wrapSub64 first.end first.first;
-            ^ eqWord64 count (wrapSub64 second.end second.first) {
+            count = sub64 first.end first.first;
+            ^ eqWord64 count (sub64 second.end second.first) {
                 False => Bool.False;
                 True => sameBytes (.std.low.convert.u64.nat count)
                     (at source base first.first)
@@ -418,7 +427,7 @@ sameBinder = \ (source : Bytes) (base : U64) (size : U64)
 :: DECISION(2027-01-01): Pattern `_` keeps its binder row but resolves to no name. Why: constructor fields still occupy distinct slots. Rejected: dropping the row (later field indices would shift).
 discardSpan = \ (source : Bytes) (base : U64)
     (first : U64) (end : U64) -> Bool =
-    ^ eqWord64 (wrapSub64 end first) 1 {
+    ^ eqWord64 (sub64 end first) 1 {
     False => Bool.False;
     True => ^ at source base first {
         Nil => Bool.False;
@@ -614,7 +623,7 @@ rootKey = \ (rows : Rows) -> Option Row = ^ rows {
 keyMatches = \ (source : Bytes) (base : U64) (size : U64) (key : Row)
     (external : External) -> Bool = ^ valid base size key.first key.end {
     False => Bool.False;
-    True => ^ eqWord64 (wrapSub64 key.end key.first) external.size {
+    True => ^ eqWord64 (sub64 key.end key.first) external.size {
         False => Bool.False;
         True => sameBytes (.std.low.convert.u64.nat external.size)
             (at source base key.first) external.text;
